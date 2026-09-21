@@ -1,0 +1,4 @@
+applications:
+  - id: example-app
+    name: Aplicação de exemplo
+    enabled: true

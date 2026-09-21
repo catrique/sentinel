@@ -11,3 +11,7 @@ starlette==1.6.0
 typing-inspection==0.4.4
 typing_extensions==4.16.0
 uvicorn==0.53.0
+pydantic-settings==2.13.1
+PyJWT==2.10.1
+argon2-cffi==25.1.0
+PyYAML==6.0.3
