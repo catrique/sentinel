@@ -1,0 +1,78 @@
+.card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 22px;
+  min-width: 0;
+}
+.card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.card h2 {
+  font-size: 13px;
+  font-weight: 550;
+}
+.card header a {
+  color: var(--text-muted);
+  padding: 3px;
+  border-radius: 3px;
+  display: inline-flex;
+}
+.card header a:hover {
+  color: var(--accent);
+  background: var(--surface-elevated);
+}
+.value {
+  font-size: 29px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+.value span {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  margin-left: 8px;
+}
+.description {
+  color: var(--text-muted);
+  font-size: 11px;
+  margin-top: 5px;
+}
+.stats {
+  display: flex;
+  gap: 24px;
+  border-top: 1px solid var(--border);
+  margin: 20px 0 0;
+  padding-top: 16px;
+}
+.stats div {
+  flex: 1;
+}
+.stats dt {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+.stats dd {
+  margin: 5px 0 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.success {
+  color: var(--success);
+}
+.warning {
+  color: var(--warning);
+}
+.danger {
+  color: var(--danger);
+}
+.info {
+  color: var(--info);
+}
+.neutral {
+  color: var(--text-primary);
+}
