@@ -1,0 +1,26 @@
+.toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-muted);
+  background: var(--surface);
+  padding: 8px 12px;
+}
+.search input {
+  border: 0;
+  background: transparent;
+  width: 180px;
+  font-size: 12px;
+}
+.search input::placeholder {
+  color: var(--text-muted);
+}
