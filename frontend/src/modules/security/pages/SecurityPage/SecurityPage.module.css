@@ -1,0 +1,45 @@
+.bottom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+.note {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 8px;
+  padding: 30px;
+}
+.note > svg {
+  color: var(--text-muted);
+  margin-bottom: 18px;
+}
+.note h2 {
+  font-size: 18px;
+  letter-spacing: -0.025em;
+  font-weight: 500;
+}
+.note > p {
+  color: var(--text-secondary);
+  font-size: 12px;
+  margin: 12px 0 28px;
+  max-width: 410px;
+  line-height: 1.8;
+}
+.note > div {
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.note strong {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+@media (max-width: 750px) {
+  .bottom {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,0 +1,6 @@
+.high {
+  color: var(--danger);
+}
+.medium {
+  color: var(--warning);
+}
