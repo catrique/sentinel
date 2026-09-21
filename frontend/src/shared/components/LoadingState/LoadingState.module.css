@@ -1,0 +1,16 @@
+.loading {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 60px 24px;
+  color: var(--accent);
+  text-align: center;
+}
+.loading p {
+  color: var(--text-primary);
+  font-size: 15px;
+}
+.loading span {
+  color: var(--text-muted);
+  font-size: 12px;
+}

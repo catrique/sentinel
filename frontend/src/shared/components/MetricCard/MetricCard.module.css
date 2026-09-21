@@ -1,0 +1,67 @@
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 20px;
+  min-width: 0;
+}
+.label {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+.value {
+  margin: 10px 0 12px;
+  font-size: clamp(24px, 2.7vw, 32px);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.value span {
+  color: var(--text-muted);
+  font-size: 17px;
+  font-weight: 400;
+  margin-left: 5px;
+}
+.description {
+  color: var(--text-muted);
+  font-size: 11px;
+  margin-top: 8px;
+}
+.meter {
+  display: block;
+  width: 100%;
+  height: 4px;
+  appearance: none;
+  border: 0;
+  border-radius: 3px;
+  background: var(--border);
+  --meter-color: var(--info);
+}
+.meter::-webkit-meter-bar {
+  background: var(--border);
+  border: 0;
+  height: 4px;
+}
+.meter::-webkit-meter-optimum-value {
+  background: var(--meter-color);
+}
+.meter::-moz-meter-bar {
+  background: var(--meter-color);
+}
+.success {
+  --meter-color: var(--success);
+}
+.warning {
+  --meter-color: var(--warning);
+}
+.danger {
+  --meter-color: var(--danger);
+}
+.neutral {
+  --meter-color: var(--text-muted);
+}
+.info {
+  --meter-color: var(--info);
+}

@@ -1,0 +1,24 @@
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 44px 20px;
+  text-align: center;
+  color: var(--text-muted);
+}
+.empty h2 {
+  font-size: 16px;
+  color: var(--text-primary);
+}
+.empty p {
+  max-width: 440px;
+  font-size: 13px;
+}
+.empty a,
+.empty button {
+  color: var(--accent);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  border-radius: 6px;
+  padding: 8px 14px;
+}

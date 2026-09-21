@@ -10,8 +10,10 @@
   "type": "module",
   "private": true,
   "dependencies": {
+    "lucide-react": "1.47.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "react-router-dom": "7.18.4",
     "rxjs": "7.8.2"
   },
   "devDependencies": {
