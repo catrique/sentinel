@@ -1,0 +1,6 @@
+.endpoint {
+  color: var(--text-primary);
+}
+.slow {
+  color: var(--warning);
+}

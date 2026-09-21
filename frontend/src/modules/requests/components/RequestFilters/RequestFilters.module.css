@@ -1,0 +1,48 @@
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.filters > div {
+  display: grid;
+  gap: 7px;
+  flex: 1 1 110px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.filters > div:first-child {
+  flex-basis: 175px;
+}
+.filters input,
+.filters select {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 9px 10px;
+  background: var(--background);
+  width: 100%;
+  min-width: 0;
+  font-size: 11px;
+  height: 36px;
+}
+.filters input::placeholder {
+  color: var(--text-muted);
+}
+.filters button {
+  display: grid;
+  place-items: center;
+  height: 36px;
+  width: 36px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+}
+.filters button:hover {
+  color: var(--accent);
+}
