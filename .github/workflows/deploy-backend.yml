@@ -18,11 +18,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Publicar backend preservando configurações locais
+      - name: Verificar ambiente
         run: |
-          install -d /opt/governo-digital/sentinel-api
-          rsync -a --delete \
-            --exclude='.venv/' \
-            --exclude='.env' \
-            --exclude='apps.yml' \
-            ./backend/ /opt/governo-digital/sentinel-api/
+          python3 --version
+          pip3 --version
+          pm2 --version
+
+      - name: Publicar backend
+        run: |
+          rm -rf /opt/governo-digital/sentinel-api/*
+          cp -a ./backend/. /opt/governo-digital/sentinel-api/
+
+      - name: Instalar dependências
+        working-directory: /opt/governo-digital/sentinel-api
+        run: /opt/governo-digital/sentinel-api/.venv/bin/python -m pip install -r requirements.txt
+
+      - name: Reiniciar API
+        run: pm2 restart sentinel-api
