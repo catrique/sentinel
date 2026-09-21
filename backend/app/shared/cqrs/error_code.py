@@ -1,0 +1,8 @@
+from enum import StrEnum
+
+
+class ErrorCode(StrEnum):
+    INVALID_REQUEST = 'INVALID_REQUEST'
+    UNAUTHORIZED = 'UNAUTHORIZED'
+    FORBIDDEN = 'FORBIDDEN'
+    INTERNAL_ERROR = 'INTERNAL_ERROR'

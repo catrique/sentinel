@@ -1,0 +1,1 @@
+'''Lightweight CQRS abstractions.'''

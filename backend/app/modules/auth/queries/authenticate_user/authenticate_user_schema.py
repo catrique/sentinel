@@ -1,9 +1,9 @@
 from pydantic import BaseModel, Field, SecretStr
 
 
-class LoginRequest(BaseModel):
+class AuthenticateUserRequest(BaseModel):
     username: str = Field(min_length=1)
-    password: SecretStr
+    password: SecretStr = Field(min_length=1)
 
 
 class TokenResponse(BaseModel):

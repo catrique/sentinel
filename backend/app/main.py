@@ -3,8 +3,8 @@ from typing import AsyncIterator
 
 from fastapi import FastAPI
 
-from app.api.auth import router as auth_router
-from app.api.status import router as status_router
+from app.api.error_handlers import register_error_handlers
+from app.api.router import router
 from app.core.config import get_settings, load_apps_config
 
 
@@ -19,12 +19,8 @@ def create_app() -> FastAPI:
     get_settings()
 
     application = FastAPI(title='Sentinel API', lifespan=lifespan)
-    application.include_router(auth_router)
-    application.include_router(status_router)
-
-    @application.get('/health', tags=['health'])
-    async def health() -> dict[str, str]:
-        return {'status': 'ok'}
+    application.include_router(router)
+    register_error_handlers(application)
 
     return application
 
