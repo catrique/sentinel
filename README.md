@@ -1,6 +1,6 @@
 # Sentinel
 
-Base inicial da plataforma privada Sentinel, com API FastAPI autenticada por JWT e interface React mínima. Esta etapa não inclui monitoramento, banco de dados, serviços ou alterações de Nginx.
+Base inicial da plataforma privada Sentinel, com API FastAPI autenticada por JWT e interface React + TypeScript mínima. Esta etapa não inclui monitoramento, banco de dados, serviços ou alterações de Nginx.
 
 ## Backend no Windows Git Bash
 
@@ -22,10 +22,10 @@ python -c 'import secrets; print(secrets.token_urlsafe(48))'
 Copie o resultado para `SENTINEL_SECRET_KEY`. O backend interrompe a inicialização com um erro de configuração se o hash ou a chave estiverem ausentes. Em seguida, execute:
 
 ```bash
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+uvicorn app.main:app --reload --host 127.0.0.1 --port 9000
 ```
 
-A API estará em `http://127.0.0.1:8000`; o health check público estará em `http://127.0.0.1:8000/health`.
+A API estará em `http://127.0.0.1:9000`; o health check público estará em `http://127.0.0.1:9000/health`.
 
 ## Frontend
 
@@ -38,6 +38,8 @@ npm run dev
 ```
 
 A interface estará em `http://127.0.0.1:5173`. O proxy de desenvolvimento do Vite encaminha `/api` para a API local. O build de produção é criado em `frontend/dist/` com `npm run build`.
+
+O backend é organizado por módulos de negócio e casos de uso CQRS-lite. No frontend, módulos React consomem Commands e Queries baseados em RxJS; somente o cliente HTTP compartilhado conhece `fetch`, e somente o serviço de armazenamento de token conhece `sessionStorage`.
 
 ## Configuração portátil
 
