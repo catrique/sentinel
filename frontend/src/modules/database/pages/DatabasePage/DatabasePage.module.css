@@ -1,0 +1,36 @@
+.instance {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 18px 22px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--info);
+  background: var(--surface-elevated);
+}
+.instance h2 {
+  font-size: 15px;
+  font-weight: 550;
+}
+.instance p {
+  color: var(--text-muted);
+  font-size: 11px;
+  margin-top: 4px;
+}
+.instance > span:last-child {
+  margin-left: auto;
+}
+@media (max-width: 500px) {
+  .instance {
+    flex-wrap: wrap;
+  }
+}
