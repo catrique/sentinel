@@ -1,0 +1,31 @@
+.form {
+  display: grid;
+  gap: 10px;
+}
+
+.form label {
+  margin-top: 6px;
+  color: #b8c5d1;
+  font-size: 0.9rem;
+}
+
+.form input {
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid #34475a;
+  border-radius: 7px;
+  outline: none;
+  color: inherit;
+  background: #0b1118;
+}
+
+.form input:focus {
+  border-color: #4e9ce6;
+  box-shadow: 0 0 0 3px rgb(78 156 230 / 15%);
+}
+
+.error {
+  margin: 8px 0 0;
+  color: #ff9d9d;
+  font-size: 0.9rem;
+}

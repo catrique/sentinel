@@ -1,0 +1,19 @@
+.statusView {
+  display: grid;
+}
+
+.statusMessage {
+  margin: 0 0 16px;
+  color: #8ce3b0;
+  font-size: 1.15rem;
+}
+
+.loading {
+  margin: 0;
+  color: #b8c5d1;
+}
+
+.error {
+  margin: 0;
+  color: #ff9d9d;
+}
