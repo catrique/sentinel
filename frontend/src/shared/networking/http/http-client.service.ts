@@ -1,6 +1,9 @@
 import { defer, type Observable } from 'rxjs';
 
-import { tokenStorageService, type TokenStorageService } from '../../../core/auth/token-storage.service';
+import {
+  tokenStorageService,
+  type TokenStorageService,
+} from '../../../core/auth/token-storage.service';
 import { environment } from '../../../environments/environment';
 import { HttpError } from './http-error';
 
@@ -33,17 +36,25 @@ export class HttpClientService {
       try {
         response = await fetch(this.buildUrl(path), {
           ...options,
-          body: options.body === undefined ? undefined : JSON.stringify(options.body),
+          body:
+            options.body === undefined
+              ? undefined
+              : JSON.stringify(options.body),
           headers,
         });
       } catch (cause) {
-        throw new HttpError(0, 'Não foi possível comunicar com o Sentinel.', cause);
+        throw new HttpError(
+          0,
+          'Não foi possível comunicar com o Sentinel.',
+          cause,
+        );
       }
 
-      const responseBody = await this.readBody(response);
       if (response.status === 401) {
         this.tokenStorage.clearToken();
+        throw new HttpError(401, 'Sessão inválida ou expirada.');
       }
+      const responseBody = await this.readBody(response);
       if (!response.ok) {
         throw new HttpError(
           response.status,

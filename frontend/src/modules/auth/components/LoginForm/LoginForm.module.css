@@ -1,31 +1,46 @@
 .form {
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
-
 .form label {
-  margin-top: 6px;
-  color: #b8c5d1;
-  font-size: 0.9rem;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
 }
-
 .form input {
   width: 100%;
   padding: 11px 12px;
-  border: 1px solid #34475a;
-  border-radius: 7px;
-  outline: none;
-  color: inherit;
-  background: #0b1118;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-primary);
+  background: var(--background);
+  margin-bottom: 12px;
+  font-size: 13px;
 }
-
-.form input:focus {
-  border-color: #4e9ce6;
-  box-shadow: 0 0 0 3px rgb(78 156 230 / 15%);
+.form input::placeholder {
+  color: var(--text-muted);
 }
-
+.form input:focus-visible {
+  outline-offset: 2px;
+}
+.form button {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 11px 16px;
+  margin-top: 6px;
+  font-weight: 650;
+  font-size: 13px;
+}
+.form button:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
 .error {
-  margin: 8px 0 0;
-  color: #ff9d9d;
-  font-size: 0.9rem;
+  color: var(--danger);
+  font-size: 12px;
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 20%, transparent);
+  padding: 10px;
+  border-radius: 5px;
 }

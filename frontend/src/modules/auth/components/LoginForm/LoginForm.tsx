@@ -23,6 +23,7 @@ export function LoginForm({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (loading) return;
     setError('');
     setLoading(true);
     subscription.current?.unsubscribe();
@@ -53,6 +54,7 @@ export function LoginForm({
         id='username'
         name='username'
         autoComplete='username'
+        placeholder='Seu usuário'
         disabled={loading}
         required
       />
@@ -63,6 +65,7 @@ export function LoginForm({
         name='password'
         type='password'
         autoComplete='current-password'
+        placeholder='Sua senha'
         disabled={loading}
         required
       />
@@ -73,7 +76,7 @@ export function LoginForm({
         </p>
       )}
 
-      <button type='submit' disabled={loading}>
+      <button type='submit' disabled={loading} aria-busy={loading}>
         {loading ? 'Entrando...' : 'Entrar'}
       </button>
     </form>

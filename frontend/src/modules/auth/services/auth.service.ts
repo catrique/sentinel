@@ -1,4 +1,7 @@
-import { tokenStorageService, type TokenStorageService } from '../../../core/auth/token-storage.service';
+import {
+  tokenStorageService,
+  type TokenStorageService,
+} from '../../../core/auth/token-storage.service';
 import type { AuthenticateUserResponse } from '../queries/authenticate-user/authenticate-user.model';
 
 export class AuthService {
@@ -12,7 +15,7 @@ export class AuthService {
     this.tokenStorage.clearToken();
   }
 
-  isAuthenticated(): boolean {
+  hasStoredToken(): boolean {
     return Boolean(this.tokenStorage.getToken());
   }
 }

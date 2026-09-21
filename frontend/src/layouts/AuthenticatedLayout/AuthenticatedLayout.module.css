@@ -1,0 +1,42 @@
+.layout {
+  min-height: 100dvh;
+}
+.body {
+  margin-left: 232px;
+  min-width: 0;
+}
+.body main {
+  outline: none;
+}
+.skip {
+  position: fixed;
+  top: -60px;
+  left: 260px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-radius: 5px;
+  padding: 10px 16px;
+  z-index: 50;
+}
+.skip:focus {
+  top: 10px;
+}
+.overlay {
+  display: none;
+}
+@media (max-width: 900px) {
+  .body {
+    margin-left: 0;
+  }
+  .overlay {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    border: 0;
+    background: var(--overlay);
+  }
+  .skip {
+    left: 16px;
+  }
+}
