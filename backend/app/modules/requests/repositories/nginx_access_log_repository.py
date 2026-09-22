@@ -8,6 +8,7 @@ from typing import BinaryIO, Literal
 from app.modules.requests.entities.request_event import RequestEvent
 from app.modules.requests.parsers.nginx_json_log_parser import NginxJsonLogParser
 from app.modules.requests.services.application_matcher import ApplicationMatcher
+from app.modules.requests.services.ignored_request_paths import IgnoredRequestPaths
 from app.modules.requests.services.request_path_normalizer import RequestPathNormalizer
 
 CollectionState = Literal[
@@ -48,6 +49,7 @@ class NginxAccessLogRepository:
         application_matcher: ApplicationMatcher,
         parser: NginxJsonLogParser | None = None,
         path_normalizer: RequestPathNormalizer | None = None,
+        ignored_paths: IgnoredRequestPaths | None = None,
     ) -> None:
         self.enabled = enabled
         self.log_path = log_path
@@ -55,6 +57,7 @@ class NginxAccessLogRepository:
         self.application_matcher = application_matcher
         self.parser = parser or NginxJsonLogParser()
         self.path_normalizer = path_normalizer or RequestPathNormalizer()
+        self.ignored_paths = ignored_paths or IgnoredRequestPaths()
         self._events: deque[RequestEvent] = deque(maxlen=max_events)
         self._lock = RLock()
         self._initialized = False
@@ -173,6 +176,9 @@ class NginxAccessLogRepository:
             event = self.parser.parse(line)
             if event is None:
                 continue
+            consumed += 1
+            if self.ignored_paths.matches(event.uri):
+                continue
             match = self.application_matcher.match(event.uri)
             enriched = replace(
                 event,
@@ -183,7 +189,6 @@ class NginxAccessLogRepository:
             if len(self._events) == self.max_events:
                 self._truncated = True
             self._events.append(enriched)
-            consumed += 1
         return consumed
 
     @staticmethod

@@ -8,9 +8,9 @@ import { SectionHeader } from '../../../../shared/components/SectionHeader/Secti
 import { StatusBadge } from '../../../../shared/components/StatusBadge/StatusBadge';
 import { formatDateTime } from '../../../../shared/formatters/format-date-time';
 import { formatNumber } from '../../../../shared/utils/format';
-import { EndpointStatisticsTable } from '../../components/EndpointStatisticsTable/EndpointStatisticsTable';
+import { EndpointExplorer } from '../../components/EndpointExplorer/EndpointExplorer';
 import { RequestExplorer } from '../../components/RequestExplorer/RequestExplorer';
-import { RequestErrorsTable } from '../../components/RequestErrorsTable/RequestErrorsTable';
+import { ErrorExplorer } from '../../components/ErrorExplorer/ErrorExplorer';
 import { RequestTrafficChart } from '../../components/RequestTrafficChart/RequestTrafficChart';
 import { StatusDistribution } from '../../components/StatusDistribution/StatusDistribution';
 import { TopRequestSources } from '../../components/TopRequestSources/TopRequestSources';
@@ -18,7 +18,6 @@ import { useFilteredRequests } from '../../hooks/use-filtered-requests';
 import { useRequestsOverview } from '../../hooks/use-requests-overview';
 import { useRequestsPageData } from '../../hooks/use-requests-page-data';
 import {
-  type EndpointSort,
   type RequestsBucket,
   type RequestsPeriod,
 } from '../../models/request.model';
@@ -32,13 +31,11 @@ function bucketForPeriod(period: RequestsPeriod): RequestsBucket {
 
 export function RequestsPage() {
   const [period, setPeriod] = useState<RequestsPeriod>('1h');
-  const [sort, setSort] = useState<EndpointSort>('requests');
   const { overview, error: overviewError } = useRequestsOverview();
   const { timeseries, recent, endpoints, errors, error: dataError, recentError } =
     useRequestsPageData(
       period,
       bucketForPeriod(period),
-      sort,
     );
   const explorer = useFilteredRequests(recent?.items);
 
@@ -152,17 +149,6 @@ export function RequestsPage() {
             <option value='24h'>24 horas</option>
           </select>
         </label>
-        <label>
-          Ordenar endpoints
-          <select
-            value={sort}
-            onChange={(event) => setSort(event.target.value as EndpointSort)}
-          >
-            <option value='requests'>Requests</option>
-            <option value='p95'>P95</option>
-            <option value='errors'>Erros</option>
-          </select>
-        </label>
       </div>
       <div className={styles.analytics}>
         <Panel
@@ -182,30 +168,8 @@ export function RequestsPage() {
         applications={overview.top_applications}
       />
       <RequestExplorer recent={recent} error={recentError} explorer={explorer} />
-      <section className={styles.results}>
-        <SectionHeader
-          title='Endpoints'
-          description='Estatísticas agrupadas por sistema, método e endpoint normalizado'
-          action={<span>{endpoints?.items.length ?? 0} endpoints</span>}
-        />
-        {endpoints ? (
-          <EndpointStatisticsTable items={endpoints.items} />
-        ) : (
-          <LoadingState message='Calculando endpoints...' />
-        )}
-      </section>
-      <section className={styles.results}>
-        <SectionHeader
-          title='Top erros'
-          description='Ocorrências 4xx e 5xx agrupadas por origem'
-          action={<span>{errors?.items.length ?? 0} grupos</span>}
-        />
-        {errors ? (
-          <RequestErrorsTable items={errors.items} />
-        ) : (
-          <LoadingState message='Calculando erros...' />
-        )}
-      </section>
+      <EndpointExplorer data={endpoints} />
+      <ErrorExplorer data={errors} />
     </PageContainer>
   );
 }

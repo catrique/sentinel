@@ -22,6 +22,7 @@ from app.modules.requests.repositories.nginx_access_log_repository import (
     NginxAccessLogRepository,
 )
 from app.modules.requests.services.application_matcher import ApplicationMatcher
+from app.modules.requests.services.ignored_request_paths import IgnoredRequestPaths
 from app.modules.server.collectors.system_metrics_collector import (
     SystemMetricsCollector,
 )
@@ -53,6 +54,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log_path=log_path,
         max_events=settings.nginx_max_events,
         application_matcher=ApplicationMatcher.from_config(apps_config),
+        ignored_paths=IgnoredRequestPaths.from_config(apps_config),
     )
     sampler = SystemMetricsSampler(SystemMetricsCollector(settings))
     app.state.system_metrics_sampler = sampler

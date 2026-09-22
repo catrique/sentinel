@@ -93,6 +93,9 @@ Applications correlaciona esses snapshots com o repositório incremental de Requ
 
 ## Ativação manual do log Nginx
 
+Para excluir paths da análise sem alterar o log bruto e explorar Endpoints/Top
+erros com filtros, ordenação e paginação, consulte [Monitoramento de Requests](docs/requests-monitoring.md).
+
 O snippet minimalista está em [`deploy/nginx-sentinel.conf.example`](deploy/nginx-sentinel.conf.example). O `log_format sentinel_json` deve ficar no contexto `http`; o `access_log` deve ficar no `server` que atende `/sentinel/` e `/sentinel-api/`. Ele usa `$uri`, sem query string, e não registra Authorization, cookies, corpo, referer ou user-agent.
 
 Depois de adaptar o hostname e os caminhos, um administrador deve executar manualmente:

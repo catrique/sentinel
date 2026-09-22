@@ -1,3 +1,10 @@
+# Os paths continuam no log bruto do Nginx, mas não entram nas estatísticas.
+# A configuração é carregada no startup; reinicie a API após alterá-la.
+telemetry:
+  ignored_path_prefixes:
+    - /sentinel/
+    - /sentinel-api/
+
 applications:
   - id: example-system
     name: Sistema de exemplo

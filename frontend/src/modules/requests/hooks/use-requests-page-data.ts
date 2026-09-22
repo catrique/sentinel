@@ -3,7 +3,6 @@ import { Subscription } from 'rxjs';
 
 import { requestErrorMessage } from '../helpers/request-error-message';
 import type {
-  EndpointSort,
   RequestsBucket,
   RequestsPeriod,
 } from '../models/request.model';
@@ -40,7 +39,6 @@ function withoutFailure(
 export function useRequestsPageData(
   period: RequestsPeriod,
   bucket: RequestsBucket,
-  sort: EndpointSort,
 ): RequestsPageData {
   const [state, setState] = useState<RequestsPageState>({
     timeseries: null,
@@ -75,7 +73,7 @@ export function useRequestsPageData(
     );
     subscriptions.add(
       requestsMonitoringService
-        .watchEndpoints(period, '', sort)
+        .watchEndpoints(period, '', 'requests')
         .subscribe({
           next: (event) =>
             event.kind === 'success'
@@ -103,7 +101,7 @@ export function useRequestsPageData(
     );
 
     return () => subscriptions.unsubscribe();
-  }, [bucket, period, sort]);
+  }, [bucket, period]);
 
   // Local investigation controls must not restart polling or narrow the input sample.
   useEffect(() => {

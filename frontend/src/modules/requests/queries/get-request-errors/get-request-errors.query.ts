@@ -4,12 +4,13 @@ import type { IQuery } from '../../../../shared/networking/queries/query.interfa
 import type { QueriesHandlerService } from '../../../../shared/networking/queries/queries-handler.service';
 import type { RequestsPeriod } from '../../models/request.model';
 import type { RequestErrors } from './get-request-errors.model';
+import { ANALYTICS_RECORD_LIMIT } from '../../models/request-analytics.model';
 
 export class GetRequestErrorsQuery implements IQuery<RequestErrors> {
   constructor(
     private readonly period: RequestsPeriod,
     private readonly applicationId: string,
-    private readonly limit = 100,
+    private readonly limit = ANALYTICS_RECORD_LIMIT,
   ) {}
 
   execute(handler: QueriesHandlerService): Observable<RequestErrors> {
