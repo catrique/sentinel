@@ -43,7 +43,6 @@ AVAILABILITY_MESSAGES = {
 
 
 def response_metadata(snapshot: RepositorySnapshot) -> dict:
-    timestamps = [event.timestamp for event in snapshot.events]
     telemetry_status = {
         'available': 'active',
         'empty': 'active',
@@ -60,8 +59,8 @@ def response_metadata(snapshot: RepositorySnapshot) -> dict:
         'telemetry_status': telemetry_status,
         'source_exists': snapshot.source_exists,
         'source_readable': snapshot.source_readable,
-        'coverage_start': min(timestamps) if timestamps else None,
-        'coverage_end': max(timestamps) if timestamps else None,
+        'coverage_start': snapshot.coverage_start,
+        'coverage_end': snapshot.coverage_end,
         'last_ingest_at': snapshot.last_ingest_at,
         'events_loaded': len(snapshot.events),
         'truncated': snapshot.truncated,

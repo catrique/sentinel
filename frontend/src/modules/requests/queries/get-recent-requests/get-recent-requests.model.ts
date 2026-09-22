@@ -4,7 +4,7 @@ export interface RecentRequest {
   timestamp: string;
   application_id: string | null;
   application: string;
-  ip: string;
+  ip: string | null;
   method: string;
   path: string;
   normalized_path: string;

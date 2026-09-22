@@ -105,6 +105,15 @@ const columns: TableColumn<Application>[] = [
       </time>
     ),
   },
+  {
+    key: 'last-ip',
+    label: 'Último IP',
+    render: (app) => (
+      <code title={app.last_access_ip ?? undefined}>
+        {app.last_access_ip ?? '—'}
+      </code>
+    ),
+  },
 ];
 export function ApplicationTable({
   applications,

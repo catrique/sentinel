@@ -28,6 +28,7 @@ export interface Application {
   memory_bytes: number | null;
   requests_today: number | null;
   requests_last_hour: number | null;
+  unique_ips_today: number | null;
   average_ms: number | null;
   p90_ms: number | null;
   p95_ms: number | null;
@@ -37,6 +38,11 @@ export interface Application {
   error_rate_percent: number | null;
   restart_count: number;
   last_access_at: string | null;
+  last_access_ip: string | null;
+  request_coverage_from: string | null;
+  request_coverage_to: string | null;
+  request_events_loaded: number;
+  request_coverage_truncated: boolean;
   last_start_at: string | null;
   last_publication_at: string | null;
 }
@@ -74,6 +80,15 @@ export interface ApplicationError {
   average_latency_ms: number;
 }
 
+export interface ApplicationRecentAccess {
+  timestamp: string;
+  client_ip: string | null;
+  method: string;
+  endpoint: string;
+  status: number;
+  latency_ms: number;
+}
+
 export interface ApplicationDetail extends Application {
   process_manager: string | null;
   processes: ApplicationProcess[];
@@ -90,6 +105,34 @@ export interface ApplicationDetail extends Application {
     '5xx': number | null;
     error_rate_percent: number | null;
   };
+  http: {
+    status: RequestTelemetryStatus;
+    requests_today: number | null;
+    requests_last_hour: number | null;
+    unique_ips_today: number | null;
+    last_access: {
+      timestamp: string | null;
+      client_ip: string | null;
+    };
+    latency: {
+      average_ms: number | null;
+      p90_ms: number | null;
+      p95_ms: number | null;
+      p99_ms: number | null;
+    };
+    errors: {
+      '4xx': number | null;
+      '5xx': number | null;
+      error_rate_percent: number | null;
+    };
+    coverage: {
+      coverage_from: string | null;
+      coverage_to: string | null;
+      events_loaded: number;
+      partial: boolean;
+    };
+  };
+  recent_accesses: ApplicationRecentAccess[];
   endpoints: Endpoint[];
   slowest_endpoints: Endpoint[];
   top_errors: ApplicationError[];

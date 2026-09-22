@@ -8,6 +8,7 @@ import { PageContainer } from '../../../../shared/components/PageContainer/PageC
 import { Panel } from '../../../../shared/components/Panel/Panel';
 import { formatMs, formatNumber, formatPercent } from '../../../../shared/utils/format';
 import { ApplicationErrorsTable } from '../../components/ApplicationErrorsTable/ApplicationErrorsTable';
+import { ApplicationRecentAccessTable } from '../../components/ApplicationRecentAccessTable/ApplicationRecentAccessTable';
 import { ApplicationStatus } from '../../components/ApplicationStatus/ApplicationStatus';
 import { EndpointTable } from '../../components/EndpointTable/EndpointTable';
 import { ProcessTable } from '../../components/ProcessTable/ProcessTable';
@@ -43,15 +44,15 @@ export function ApplicationDetailsPage() {
   }
 
   const hasHttpTelemetry = app.request_telemetry_status === 'active';
-  const telemetryStatusLabel = {
-    active: 'Ativa',
-    disabled: 'Desabilitada',
-    unavailable: 'Indisponível',
-    not_configured: 'Não configurada',
-  }[app.request_telemetry_status];
+  const telemetryStatusLabel = hasHttpTelemetry ? 'Ativa' : 'Indisponível';
   const telemetryDescription = hasHttpTelemetry
     ? 'Dados do log estruturado do Nginx'
-    : `Telemetria HTTP: ${telemetryStatusLabel.toLocaleLowerCase('pt-BR')}`;
+    : 'Telemetria HTTP indisponível';
+  const coverageDescription = !hasHttpTelemetry
+    ? telemetryDescription
+    : app.http.coverage.coverage_from && app.http.coverage.coverage_to
+      ? `${app.http.coverage.partial ? 'Cobertura parcial' : 'Cobertura disponível'} de ${formatOptionalDate(app.http.coverage.coverage_from)} até ${formatOptionalDate(app.http.coverage.coverage_to)} · ${formatNumber(app.http.coverage.events_loaded)} eventos carregados.`
+      : 'Coleta ativa; ainda não há eventos HTTP na janela disponível.';
 
   return (
     <PageContainer
@@ -68,13 +69,11 @@ export function ApplicationDetailsPage() {
         metrics={[
           { label: 'CPU', value: formatNumber(app.cpu_percent), unit: app.cpu_percent === null ? undefined : '%', description: 'Soma dos processos disponíveis' },
           { label: 'RAM', value: formatBytes(app.memory_bytes), description: 'Memória residente total' },
-          { label: 'Requests hoje', value: formatNumber(app.requests_today), description: hasHttpTelemetry ? `${formatNumber(app.requests_last_hour)} na última hora` : telemetryDescription },
-          { label: 'P95', value: formatNumber(app.p95_ms), unit: app.p95_ms === null ? undefined : 'ms', description: hasHttpTelemetry ? 'Latência HTTP hoje' : telemetryDescription },
-          { label: 'Erro', value: formatNumber(app.error_rate_percent), unit: app.error_rate_percent === null ? undefined : '%', description: hasHttpTelemetry ? `${formatNumber(app['4xx'])} respostas 4xx · ${formatNumber(app['5xx'])} respostas 5xx` : telemetryDescription },
           { label: 'Uptime', value: formatDuration(app.uptime_seconds), description: 'Menor uptime entre processos online' },
+          { label: 'Restarts', value: formatNumber(app.restart_count), description: 'Total dos processos configurados' },
         ]}
       />
-      <Panel title='Informações' description='Runtime, publicação e atividade HTTP'>
+      <Panel title='Informações' description='Runtime e publicação da aplicação'>
         <DetailList
           items={[
             { label: 'Process manager', value: app.process_manager?.toUpperCase() ?? 'Não configurado' },
@@ -86,10 +85,39 @@ export function ApplicationDetailsPage() {
               value: formatOptionalDate(app.last_start_at),
             },
             { label: 'Última publicação', value: formatOptionalDate(app.last_publication_at) },
-            { label: 'Último acesso', value: formatOptionalDate(app.last_access_at) },
-            { label: 'Telemetria HTTP', value: telemetryStatusLabel },
           ]}
         />
+      </Panel>
+      <Panel title='Telemetria HTTP' description='Atividade atribuída a esta aplicação pelo prefixo configurado'>
+        <MetricGrid
+          metrics={[
+            { label: 'Requests hoje', value: formatNumber(app.http.requests_today), description: hasHttpTelemetry ? 'Desde 00:00 no horário local do servidor' : telemetryDescription },
+            { label: 'Última hora', value: formatNumber(app.http.requests_last_hour), description: hasHttpTelemetry ? 'Janela móvel de 60 minutos' : telemetryDescription },
+            { label: 'IPs únicos', value: formatNumber(app.http.unique_ips_today), description: hasHttpTelemetry ? 'Endereços válidos observados hoje' : telemetryDescription },
+            { label: 'P95', value: formatNumber(app.http.latency.p95_ms), unit: app.http.latency.p95_ms === null ? undefined : 'ms', description: hasHttpTelemetry ? 'Latência HTTP de hoje' : telemetryDescription },
+            { label: 'Erro', value: formatNumber(app.http.errors.error_rate_percent), unit: app.http.errors.error_rate_percent === null ? undefined : '%', description: hasHttpTelemetry ? `${formatNumber(app.http.errors['4xx'])} respostas 4xx · ${formatNumber(app.http.errors['5xx'])} respostas 5xx` : telemetryDescription },
+          ]}
+        />
+        <DetailList
+          items={[
+            { label: 'Status', value: telemetryStatusLabel },
+            { label: 'Último acesso', value: formatOptionalDate(app.http.last_access.timestamp) },
+            { label: 'Último IP', value: app.http.last_access.client_ip ?? '—' },
+          ]}
+        />
+        <p className={styles.coverage} title='Dados referentes à janela atualmente disponível no Sentinel.'>
+          {coverageDescription}
+        </p>
+      </Panel>
+      <Panel title='Acessos recentes' description='Até 20 eventos mais recentes desta aplicação'>
+        {app.recent_accesses.length ? (
+          <ApplicationRecentAccessTable accesses={app.recent_accesses} />
+        ) : (
+          <EmptyState
+            title={hasHttpTelemetry ? 'Nenhum acesso na janela disponível' : 'Sem telemetria HTTP'}
+            description={hasHttpTelemetry ? 'A coleta está ativa, mas ainda não há eventos correlacionados a esta aplicação.' : telemetryDescription}
+          />
+        )}
       </Panel>
       <Panel title='Processos' description='Snapshot seguro dos processos configurados'>
         {app.processes.length ? (

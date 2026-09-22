@@ -49,6 +49,8 @@ As listas são separadas por vírgula. Clientes e proxies aceitam IPs individuai
 
 O Sentinel consome exclusivamente um arquivo JSON Lines gerado por um `log_format` estruturado. Ele não tenta interpretar formatos arbitrários de `access.log`. O exemplo completo está em [`deploy/nginx-sentinel.conf.example`](deploy/nginx-sentinel.conf.example) e deve ser adaptado e aplicado manualmente pelo administrador do servidor.
 
+O IP apresentado é exclusivamente o `$remote_addr` entregue pelo Nginx no evento. O Sentinel valida IPv4 e IPv6; valores ausentes ou inválidos aparecem como indisponíveis sem descartar o restante do acesso. Ele não reconstrói cadeias `X-Forwarded-For` e não altera `real_ip` ou proxies confiáveis: essa definição permanece sob responsabilidade da configuração do Nginx. O formato usa `$uri`, portanto query strings não entram na telemetria.
+
 Configure no `.env` do backend:
 
 ```dotenv

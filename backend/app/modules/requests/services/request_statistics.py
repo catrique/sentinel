@@ -81,15 +81,83 @@ class RequestStatistics:
             'top_applications': [],
         }
 
+    @staticmethod
+    def unavailable_application_telemetry() -> dict:
+        return {
+            'requests_today': None,
+            'requests_last_hour': None,
+            'unique_ips_today': None,
+            'last_access_at': None,
+            'last_access_ip': None,
+            'latency': {
+                'average_ms': None,
+                'p50_ms': None,
+                'p90_ms': None,
+                'p95_ms': None,
+                'p99_ms': None,
+                'max_ms': None,
+            },
+            'status_4xx': None,
+            'status_5xx': None,
+            'error_rate_percent': None,
+        }
+
+    @classmethod
+    def application_telemetry(
+        cls,
+        events: tuple[RequestEvent, ...],
+        now: datetime | None = None,
+    ) -> dict:
+        now_utc, today_start = cls._time_boundaries(now)
+        last_hour_start = now_utc - timedelta(hours=1)
+        today_events: list[RequestEvent] = []
+        requests_last_hour = 0
+        unique_ips: set[str] = set()
+        status_4xx = 0
+        status_5xx = 0
+        last_event: RequestEvent | None = None
+
+        for event in events:
+            if event.timestamp > now_utc:
+                continue
+            if last_event is None or event.timestamp > last_event.timestamp:
+                last_event = event
+            if event.timestamp >= last_hour_start:
+                requests_last_hour += 1
+            if event.timestamp < today_start:
+                continue
+            today_events.append(event)
+            if event.remote_addr is not None:
+                unique_ips.add(event.remote_addr)
+            status_4xx += 400 <= event.status < 500
+            status_5xx += 500 <= event.status < 600
+
+        requests_today = len(today_events)
+        return {
+            'requests_today': requests_today,
+            'requests_last_hour': requests_last_hour,
+            'unique_ips_today': len(unique_ips),
+            'last_access_at': last_event.timestamp if last_event else None,
+            'last_access_ip': last_event.remote_addr if last_event else None,
+            'latency': cls.latency(today_events),
+            'status_4xx': status_4xx,
+            'status_5xx': status_5xx,
+            'error_rate_percent': cls._rate(
+                status_4xx + status_5xx,
+                requests_today,
+            ),
+        }
+
     @classmethod
     def overview(
         cls,
         events: tuple[RequestEvent, ...],
         now: datetime | None = None,
     ) -> dict:
-        now = now or datetime.now(timezone.utc)
-        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        today = tuple(event for event in events if today_start <= event.timestamp <= now)
+        now_utc, today_start = cls._time_boundaries(now)
+        today = tuple(
+            event for event in events if today_start <= event.timestamp <= now_utc
+        )
         statuses = Counter(event.status for event in today)
         status_groups = {
             '2xx': sum(count for status, count in statuses.items() if 200 <= status < 300),
@@ -102,11 +170,25 @@ class RequestStatistics:
         return {
             'requests': {
                 'today': len(today),
-                'last_hour': cls._count_since(today, now - timedelta(hours=1)),
-                'last_minute': cls._count_since(today, now - timedelta(minutes=1)),
-                'last_second': cls._count_since(today, now - timedelta(seconds=1)),
+                'last_hour': cls._count_between(
+                    events,
+                    now_utc - timedelta(hours=1),
+                    now_utc,
+                ),
+                'last_minute': cls._count_between(
+                    events,
+                    now_utc - timedelta(minutes=1),
+                    now_utc,
+                ),
+                'last_second': cls._count_between(
+                    events,
+                    now_utc - timedelta(seconds=1),
+                    now_utc,
+                ),
             },
-            'unique_ips': len({event.remote_addr for event in today}),
+            'unique_ips': len(
+                {event.remote_addr for event in today if event.remote_addr is not None}
+            ),
             'error_rate_percent': cls._rate(errors, len(today)),
             'latency': cls.latency(today),
             'status_groups': status_groups,
@@ -167,7 +249,7 @@ class RequestStatistics:
         path_filter = path.casefold() if path else None
         filtered = (
             event
-            for event in reversed(events)
+            for event in sorted(events, key=lambda item: item.timestamp, reverse=True)
             if (application_id is None or event.application_id == application_id)
             and (method is None or event.method == method)
             and (status is None or event.status == status)
@@ -277,7 +359,8 @@ class RequestStatistics:
     def top_ips(cls, events: tuple[RequestEvent, ...]) -> list[dict]:
         grouped: dict[str, list[RequestEvent]] = defaultdict(list)
         for event in events:
-            grouped[event.remote_addr].append(event)
+            if event.remote_addr is not None:
+                grouped[event.remote_addr].append(event)
         items = [
             {
                 'ip': ip,
@@ -328,8 +411,26 @@ class RequestStatistics:
         return points <= 1_500 and not (period == '24h' and bucket != 'hour')
 
     @staticmethod
-    def _count_since(events: tuple[RequestEvent, ...], start: datetime) -> int:
-        return sum(event.timestamp >= start for event in events)
+    def _count_between(
+        events: tuple[RequestEvent, ...],
+        start: datetime,
+        end: datetime,
+    ) -> int:
+        return sum(start <= event.timestamp <= end for event in events)
+
+    @staticmethod
+    def _time_boundaries(now: datetime | None) -> tuple[datetime, datetime]:
+        local_now = now or datetime.now().astimezone()
+        if local_now.tzinfo is None:
+            local_now = local_now.replace(tzinfo=timezone.utc)
+        now_utc = local_now.astimezone(timezone.utc)
+        today_start = local_now.replace(
+            hour=0,
+            minute=0,
+            second=0,
+            microsecond=0,
+        ).astimezone(timezone.utc)
+        return now_utc, today_start
 
     @staticmethod
     def _recent_item(event: RequestEvent) -> dict:

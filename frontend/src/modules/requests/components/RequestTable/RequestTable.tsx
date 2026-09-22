@@ -19,7 +19,7 @@ const columns: TableColumn<RecentRequest>[] = [
     ),
   },
   { key: 'app', label: 'Sistema', render: (row) => row.application },
-  { key: 'ip', label: 'IP', render: (row) => <code>{row.ip}</code> },
+  { key: 'ip', label: 'IP', render: (row) => <code>{row.ip ?? '—'}</code> },
   {
     key: 'method',
     label: 'Método',

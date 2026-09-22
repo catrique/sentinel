@@ -22,6 +22,7 @@ class ApplicationSummary(BaseModel):
     memory_bytes: int | None = Field(default=None, ge=0)
     requests_today: int | None = Field(default=None, ge=0)
     requests_last_hour: int | None = Field(default=None, ge=0)
+    unique_ips_today: int | None = Field(default=None, ge=0)
     average_ms: float | None = Field(default=None, ge=0)
     p90_ms: float | None = Field(default=None, ge=0)
     p95_ms: float | None = Field(default=None, ge=0)
@@ -31,6 +32,11 @@ class ApplicationSummary(BaseModel):
     error_rate_percent: float | None = Field(default=None, ge=0, le=100)
     restart_count: int = Field(ge=0)
     last_access_at: datetime | None
+    last_access_ip: str | None
+    request_coverage_from: datetime | None
+    request_coverage_to: datetime | None
+    request_events_loaded: int = Field(ge=0)
+    request_coverage_truncated: bool
     last_start_at: datetime | None
     last_publication_at: datetime | None
 
@@ -63,6 +69,38 @@ class ApplicationErrors(BaseModel):
     error_rate_percent: float | None = Field(default=None, ge=0, le=100)
 
 
+class ApplicationLastAccess(BaseModel):
+    timestamp: datetime | None
+    client_ip: str | None
+
+
+class ApplicationHttpCoverage(BaseModel):
+    coverage_from: datetime | None
+    coverage_to: datetime | None
+    events_loaded: int = Field(ge=0)
+    partial: bool
+
+
+class ApplicationHttpTelemetry(BaseModel):
+    status: RequestTelemetryStatus
+    requests_today: int | None = Field(default=None, ge=0)
+    requests_last_hour: int | None = Field(default=None, ge=0)
+    unique_ips_today: int | None = Field(default=None, ge=0)
+    last_access: ApplicationLastAccess
+    latency: ApplicationLatency
+    errors: ApplicationErrors
+    coverage: ApplicationHttpCoverage
+
+
+class ApplicationRecentAccess(BaseModel):
+    timestamp: datetime
+    client_ip: str | None
+    method: str
+    endpoint: str
+    status: int = Field(ge=100, le=599)
+    latency_ms: float = Field(ge=0)
+
+
 class ApplicationEndpoint(BaseModel):
     method: str
     endpoint: str
@@ -91,6 +129,8 @@ class ApplicationDetail(ApplicationSummary):
     uptime_seconds: int | None = Field(default=None, ge=0)
     latency: ApplicationLatency
     errors: ApplicationErrors
+    http: ApplicationHttpTelemetry
+    recent_accesses: list[ApplicationRecentAccess]
     endpoints: list[ApplicationEndpoint]
     slowest_endpoints: list[ApplicationEndpoint]
     top_errors: list[ApplicationError]

@@ -8,7 +8,7 @@ import type { RecentRequests } from './get-recent-requests.model';
 export class GetRecentRequestsQuery implements IQuery<RecentRequests> {
   constructor(
     private readonly filters: RequestFilters,
-    private readonly limit = 100,
+    private readonly limit = 20,
   ) {}
 
   execute(handler: QueriesHandlerService): Observable<RecentRequests> {

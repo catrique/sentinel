@@ -5,7 +5,7 @@ from datetime import datetime
 @dataclass(frozen=True, slots=True)
 class RequestEvent:
     timestamp: datetime
-    remote_addr: str
+    remote_addr: str | None
     forwarded_for: str | None
     host: str
     method: str

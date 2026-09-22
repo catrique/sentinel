@@ -31,6 +31,8 @@ class RepositorySnapshot:
     last_ingest_at: datetime | None = None
     source_exists: bool | None = None
     source_readable: bool | None = None
+    coverage_start: datetime | None = None
+    coverage_end: datetime | None = None
 
     @property
     def telemetry_active(self) -> bool:
@@ -229,12 +231,16 @@ class NginxAccessLogRepository:
         source_exists: bool | None,
         source_readable: bool | None,
     ) -> RepositorySnapshot:
+        events = tuple(self._events)
+        timestamps = [event.timestamp for event in events]
         return RepositorySnapshot(
-            events=tuple(self._events),
+            events=events,
             state=state,
             invalid_lines=self.parser.invalid_lines,
             truncated=self._truncated,
             last_ingest_at=self._last_ingest_at,
             source_exists=source_exists,
             source_readable=source_readable,
+            coverage_start=min(timestamps) if timestamps else None,
+            coverage_end=max(timestamps) if timestamps else None,
         )

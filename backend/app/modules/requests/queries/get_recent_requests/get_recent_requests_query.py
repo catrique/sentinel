@@ -23,7 +23,7 @@ class GetRecentRequestsQuery(BaseQuery[RecentRequestsResponse]):
         status: Annotated[int | None, Query(ge=100, le=599)] = None,
         ip: Annotated[str | None, Query(max_length=64)] = None,
         path: Annotated[str | None, Query(max_length=2_048)] = None,
-        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
     ) -> None:
         self.repository = repository
         self.application_id = application_id

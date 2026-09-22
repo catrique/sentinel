@@ -58,10 +58,17 @@ class FakeProcessMetricsSampler:
         return dict(self.metrics)
 
 
-def event(application_id: str, *, status: int = 200) -> RequestEvent:
+def event(
+    application_id: str,
+    *,
+    status: int = 200,
+    timestamp: datetime | None = None,
+    remote_addr: str | None = '192.0.2.10',
+    request_time: float = 0.2,
+) -> RequestEvent:
     return RequestEvent(
-        timestamp=datetime.now(timezone.utc) - timedelta(minutes=1),
-        remote_addr='192.0.2.10',
+        timestamp=timestamp or datetime.now(timezone.utc) - timedelta(minutes=1),
+        remote_addr=remote_addr,
         forwarded_for=None,
         host='example.test',
         method='GET',
@@ -70,7 +77,7 @@ def event(application_id: str, *, status: int = 200) -> RequestEvent:
         status=status,
         request_length=10,
         body_bytes_sent=20,
-        request_time=0.2,
+        request_time=request_time,
         upstream_connect_time=None,
         upstream_header_time=None,
         upstream_response_time=None,
@@ -230,20 +237,51 @@ class ApplicationMonitoringServiceTests(unittest.TestCase):
         self.assertEqual(item.memory_bytes, 150)
 
     def test_missing_process_is_controlled_and_requests_are_correlated_by_id(self) -> None:
+        newest = datetime.now(timezone.utc) - timedelta(seconds=10)
         detail = self.service(
             processes=(ProcessSnapshot('example-api', 10, 'online', 1, 100, 60, 0, None),),
-            events=(event('example'), event('other', status=500)),
+            events=(
+                event('example', timestamp=newest - timedelta(minutes=1)),
+                event(
+                    'example',
+                    status=500,
+                    timestamp=newest,
+                    remote_addr='2001:db8::10',
+                    request_time=0.8,
+                ),
+                event('other', status=500),
+            ),
         ).get_application('example')
         assert detail is not None
         self.assertEqual(detail.status, 'degraded')
         self.assertEqual(detail.processes[1].status, 'not_found')
-        self.assertEqual(detail.requests_today, 1)
-        self.assertEqual(detail.server_errors, 0)
+        self.assertEqual(detail.requests_today, 2)
+        self.assertEqual(detail.server_errors, 1)
+        self.assertEqual(detail.unique_ips_today, 2)
+        self.assertEqual(detail.last_access_at, newest)
+        self.assertEqual(detail.last_access_ip, '2001:db8::10')
+        self.assertEqual(detail.http.last_access.timestamp, newest)
+        self.assertEqual(detail.http.last_access.client_ip, '2001:db8::10')
+        self.assertEqual(detail.recent_accesses[0].timestamp, newest)
+        self.assertEqual(detail.recent_accesses[0].client_ip, '2001:db8::10')
+
+    def test_active_empty_source_returns_zero_counts_without_last_access(self) -> None:
+        item = self.service(events=(), repository_state='empty').list_applications()[0]
+
+        self.assertEqual(item.request_telemetry_status, 'active')
+        self.assertEqual(item.requests_today, 0)
+        self.assertEqual(item.requests_last_hour, 0)
+        self.assertEqual(item.unique_ips_today, 0)
+        self.assertIsNone(item.last_access_at)
+        self.assertIsNone(item.last_access_ip)
+        self.assertIsNone(item.p95_ms)
 
     def test_missing_http_source_returns_null_metrics_instead_of_zeros(self) -> None:
         item = self.service(repository_state='missing').list_applications()[0]
         self.assertEqual(item.request_telemetry_status, 'unavailable')
         self.assertIsNone(item.requests_today)
+        self.assertIsNone(item.unique_ips_today)
+        self.assertIsNone(item.last_access_ip)
         self.assertIsNone(item.p95_ms)
         self.assertIsNone(item.error_rate_percent)
 
@@ -301,6 +339,8 @@ class ApplicationsEndpointsTests(unittest.TestCase):
         self.assertEqual(response.json()['items'][0]['status'], 'not_monitored')
         detail = self.client.get('/api/applications/example', headers=self.headers)
         self.assertEqual(detail.status_code, 200)
+        self.assertIn('http', detail.json())
+        self.assertIn('recent_accesses', detail.json())
         self.assertIn('slowest_endpoints', detail.json())
         self.assertIn('4xx', detail.json())
         missing = self.client.get('/api/applications/missing', headers=self.headers)

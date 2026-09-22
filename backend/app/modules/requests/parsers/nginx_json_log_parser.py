@@ -1,5 +1,6 @@
 import json
 from datetime import datetime, timezone
+from ipaddress import ip_address
 from math import isfinite
 from threading import Lock
 from typing import Any
@@ -37,7 +38,9 @@ class NginxJsonLogParser:
 
         return RequestEvent(
             timestamp=self._timestamp(payload['timestamp']),
-            remote_addr=self._required_string(payload, 'remote_addr'),
+            # remote_addr is already resolved by Nginx. Sentinel validates and
+            # presents it, but never reconstructs a proxy chain.
+            remote_addr=self._client_ip(payload.get('remote_addr')),
             # The dedicated Nginx format intentionally omits forwarded headers,
             # host, query strings, referer and user-agent.
             forwarded_for=None,
@@ -67,6 +70,14 @@ class NginxJsonLogParser:
         if timestamp.tzinfo is None:
             raise ValueError('Timestamp deve possuir timezone.')
         return timestamp.astimezone(timezone.utc)
+
+    @classmethod
+    def _client_ip(cls, value: Any) -> str | None:
+        try:
+            text = cls._optional_string(value)
+            return str(ip_address(text.strip())) if text is not None else None
+        except (TypeError, ValueError):
+            return None
 
     @classmethod
     def _required_string(cls, payload: dict[str, Any], key: str) -> str:

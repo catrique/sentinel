@@ -101,7 +101,19 @@ class NginxJsonLogParserTests(unittest.TestCase):
         assert parsed is not None
         self.assertEqual(parsed.status, 201)
         self.assertEqual(parsed.request_time, 0.25)
+        self.assertEqual(parsed.remote_addr, '192.0.2.10')
         self.assertEqual(parsed.timestamp.tzinfo, timezone.utc)
+
+    def test_invalid_or_missing_client_ip_does_not_discard_event(self) -> None:
+        ipv6 = self.parser.parse(log_line(remote_addr='2001:0db8:0:0::1'))
+        invalid = self.parser.parse(log_line(remote_addr='not-an-ip'))
+        missing = self.parser.parse(log_line(remote_addr=None))
+
+        assert ipv6 is not None and invalid is not None and missing is not None
+        self.assertEqual(ipv6.remote_addr, '2001:db8::1')
+        self.assertIsNone(invalid.remote_addr)
+        self.assertIsNone(missing.remote_addr)
+        self.assertEqual(self.parser.invalid_lines, 0)
 
     def test_invalid_line_is_ignored_and_counted(self) -> None:
         self.assertIsNone(self.parser.parse('{not-json'))
@@ -135,6 +147,7 @@ class NginxJsonLogParserTests(unittest.TestCase):
             limit=1,
         )[0]
         self.assertEqual(item['latency_ms'], 321)
+        self.assertNotIn('?', item['path'])
         self.assertNotIn('request_uri', item)
 
 
@@ -298,6 +311,48 @@ class RequestStatisticsTests(unittest.TestCase):
         )
         self.assertEqual(errors[0]['status'], 500)
         self.assertEqual(errors[0]['count'], 2)
+
+    def test_application_telemetry_keeps_latest_timestamp_and_ip_together(self) -> None:
+        local_now = datetime(
+            2026,
+            9,
+            22,
+            14,
+            tzinfo=timezone(timedelta(hours=-3)),
+        )
+        events = (
+            event(
+                timestamp=datetime(2026, 9, 22, 15, 30, tzinfo=timezone.utc),
+                remote_addr='192.0.2.10',
+                status=404,
+                request_time=0.1,
+            ),
+            event(
+                timestamp=datetime(2026, 9, 22, 16, 50, tzinfo=timezone.utc),
+                remote_addr='2001:db8::1',
+                status=500,
+                request_time=0.4,
+            ),
+            event(
+                timestamp=datetime(2026, 9, 22, 16, 30, tzinfo=timezone.utc),
+                remote_addr=None,
+                status=200,
+                request_time=0.2,
+            ),
+        )
+
+        telemetry = RequestStatistics.application_telemetry(events, local_now)
+
+        self.assertEqual(telemetry['requests_today'], 3)
+        self.assertEqual(telemetry['requests_last_hour'], 2)
+        self.assertEqual(telemetry['unique_ips_today'], 2)
+        self.assertEqual(telemetry['status_4xx'], 1)
+        self.assertEqual(telemetry['status_5xx'], 1)
+        self.assertEqual(
+            telemetry['last_access_at'],
+            datetime(2026, 9, 22, 16, 50, tzinfo=timezone.utc),
+        )
+        self.assertEqual(telemetry['last_access_ip'], '2001:db8::1')
 
 
 class NginxAccessLogRepositoryTests(unittest.TestCase):
@@ -504,7 +559,7 @@ class RequestsEndpointsTests(unittest.TestCase):
         self.assertEqual(response.json()['items'][0]['status'], 404)
 
     def test_recent_limit_maximum_is_validated(self) -> None:
-        response = self.client.get('/api/requests/recent?limit=501', headers=self.headers)
+        response = self.client.get('/api/requests/recent?limit=101', headers=self.headers)
         self.assertEqual(response.status_code, 422)
 
     def test_endpoint_statistics_are_returned(self) -> None:

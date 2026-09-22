@@ -100,7 +100,7 @@ export function RequestsPage() {
   });
   const applications = [...applicationOptions].map(([id, name]) => ({ id, name }));
   const requestMetrics = [
-    { label: 'Requests hoje', value: formatNumber(overview.requests.today), description: 'Volume desde 00:00 UTC' },
+    { label: 'Requests hoje', value: formatNumber(overview.requests.today), description: 'Volume desde 00:00 no horário local do servidor' },
     { label: 'Última hora', value: formatNumber(overview.requests.last_hour), description: 'Janela móvel de 60 minutos' },
     { label: 'Último minuto', value: formatNumber(overview.requests.last_minute), description: 'Janela móvel de 60 segundos' },
     { label: 'Último segundo', value: formatNumber(overview.requests.last_second), description: 'Janela móvel de um segundo' },

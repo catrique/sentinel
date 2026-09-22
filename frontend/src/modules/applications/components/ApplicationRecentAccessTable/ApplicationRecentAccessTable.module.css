@@ -1,0 +1,4 @@
+.endpoint {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}

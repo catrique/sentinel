@@ -9,7 +9,7 @@ class RecentRequest(BaseModel):
     timestamp: datetime
     application_id: str | None
     application: str
-    ip: str
+    ip: str | None
     method: str
     path: str
     normalized_path: str

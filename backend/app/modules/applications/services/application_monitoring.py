@@ -7,8 +7,12 @@ from app.modules.applications.queries.application_schema import (
     ApplicationEndpoint,
     ApplicationError,
     ApplicationErrors,
+    ApplicationHttpCoverage,
+    ApplicationHttpTelemetry,
+    ApplicationLastAccess,
     ApplicationLatency,
     ApplicationProcess,
+    ApplicationRecentAccess,
     ApplicationSummary,
     ApplicationStatus,
     RequestTelemetryStatus,
@@ -94,6 +98,15 @@ class ApplicationMonitoringService:
             application_id=application.id,
             limit=20,
         )
+        recent_accesses = RequestStatistics.recent(
+            events,
+            application_id=application.id,
+            method=None,
+            status=None,
+            ip=None,
+            path=None,
+            limit=20,
+        )
         uptimes = [
             process.uptime_seconds
             for process in processes
@@ -115,6 +128,44 @@ class ApplicationMonitoringService:
                 server_errors=summary.server_errors,
                 error_rate_percent=summary.error_rate_percent,
             ),
+            http=ApplicationHttpTelemetry(
+                status=summary.request_telemetry_status,
+                requests_today=summary.requests_today,
+                requests_last_hour=summary.requests_last_hour,
+                unique_ips_today=summary.unique_ips_today,
+                last_access=ApplicationLastAccess(
+                    timestamp=summary.last_access_at,
+                    client_ip=summary.last_access_ip,
+                ),
+                latency=ApplicationLatency(
+                    average_ms=summary.average_ms,
+                    p90_ms=summary.p90_ms,
+                    p95_ms=summary.p95_ms,
+                    p99_ms=summary.p99_ms,
+                ),
+                errors=ApplicationErrors(
+                    client_errors=summary.client_errors,
+                    server_errors=summary.server_errors,
+                    error_rate_percent=summary.error_rate_percent,
+                ),
+                coverage=ApplicationHttpCoverage(
+                    coverage_from=summary.request_coverage_from,
+                    coverage_to=summary.request_coverage_to,
+                    events_loaded=summary.request_events_loaded,
+                    partial=summary.request_coverage_truncated,
+                ),
+            ),
+            recent_accesses=[
+                ApplicationRecentAccess(
+                    timestamp=item['timestamp'],
+                    client_ip=item['ip'],
+                    method=item['method'],
+                    endpoint=item['path'],
+                    status=item['status'],
+                    latency_ms=item['latency_ms'],
+                )
+                for item in recent_accesses
+            ],
             endpoints=[ApplicationEndpoint(**self._endpoint_dict(item)) for item in endpoints],
             slowest_endpoints=[
                 ApplicationEndpoint(**self._endpoint_dict(item))
@@ -143,13 +194,12 @@ class ApplicationMonitoringService:
             else ()
         )
         statistics = (
-            RequestStatistics.overview(events)
+            RequestStatistics.application_telemetry(events)
             if requests.telemetry_active
-            else RequestStatistics.unavailable_overview()
+            else RequestStatistics.unavailable_application_telemetry()
         )
         latency = statistics['latency']
-        status_groups = statistics['status_groups']
-        last_access = max((event.timestamp for event in events), default=None)
+        last_access = statistics['last_access_at']
         cpu_values = [
             process.cpu_percent
             for process in processes
@@ -169,17 +219,23 @@ class ApplicationMonitoringService:
             request_telemetry_status=telemetry_status,
             cpu_percent=round(sum(cpu_values), 2) if cpu_values else None,
             memory_bytes=sum(memory_values) if memory_values else None,
-            requests_today=statistics['requests']['today'],
-            requests_last_hour=statistics['requests']['last_hour'],
+            requests_today=statistics['requests_today'],
+            requests_last_hour=statistics['requests_last_hour'],
+            unique_ips_today=statistics['unique_ips_today'],
             average_ms=latency['average_ms'],
             p90_ms=latency['p90_ms'],
             p95_ms=latency['p95_ms'],
             p99_ms=latency['p99_ms'],
-            client_errors=status_groups.get('4xx'),
-            server_errors=status_groups.get('5xx'),
+            client_errors=statistics['status_4xx'],
+            server_errors=statistics['status_5xx'],
             error_rate_percent=statistics['error_rate_percent'],
             restart_count=sum(process.restart_count for process in processes),
             last_access_at=last_access,
+            last_access_ip=statistics['last_access_ip'],
+            request_coverage_from=requests.coverage_start,
+            request_coverage_to=requests.coverage_end,
+            request_events_loaded=len(requests.events),
+            request_coverage_truncated=requests.truncated,
             last_start_at=max(
                 (process.last_start_at for process in processes if process.last_start_at),
                 default=None,
