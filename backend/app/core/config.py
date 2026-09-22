@@ -1,16 +1,25 @@
 import logging
 from functools import lru_cache
+from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 import yaml
-from pydantic import Field, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_FILE = PROJECT_ROOT / ".env"
+IPNetwork = IPv4Network | IPv6Network
+
+
+def parse_csv(value: Any) -> tuple[str, ...]:
+    if isinstance(value, str):
+        value = value.split(',')
+    return tuple(item.strip() for item in value if item.strip())
 
 
 class Settings(BaseSettings):
@@ -18,6 +27,7 @@ class Settings(BaseSettings):
         env_file=ENV_FILE,
         env_prefix="SENTINEL_",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     node_name: str
@@ -29,6 +39,53 @@ class Settings(BaseSettings):
     secret_key: SecretStr = Field(min_length=32)
     token_expire_minutes: int = Field(default=60, gt=0)
     apps_config: Path = Path("apps.yml")
+    allowed_client_ips: Annotated[tuple[IPNetwork, ...], NoDecode] = ()
+    trusted_proxy_ips: Annotated[tuple[IPNetwork, ...], NoDecode] = ()
+    allowed_origins: Annotated[tuple[str, ...], NoDecode] = ()
+    allowed_hosts: Annotated[tuple[str, ...], NoDecode] = ()
+
+    @field_validator('allowed_client_ips', 'trusted_proxy_ips', mode='before')
+    @classmethod
+    def parse_ip_networks(cls, value: Any) -> tuple[IPNetwork, ...]:
+        if isinstance(value, str):
+            value = parse_csv(value)
+        # strict=True rejects a mistyped CIDR instead of silently widening access.
+        return tuple(ip_network(str(item).strip(), strict=True) for item in value)
+
+    @field_validator('allowed_origins', 'allowed_hosts', mode='before')
+    @classmethod
+    def parse_string_lists(cls, value: Any) -> tuple[str, ...]:
+        return parse_csv(value)
+
+    @field_validator('allowed_origins')
+    @classmethod
+    def validate_origins(cls, origins: tuple[str, ...]) -> tuple[str, ...]:
+        for origin in origins:
+            parsed = urlsplit(origin)
+            if (
+                '*' in origin
+                or parsed.scheme not in ('http', 'https')
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.path
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError('Use origens HTTP(S) explícitas, sem caminho ou wildcard.')
+            # Accessing port also validates malformed/out-of-range ports.
+            _ = parsed.port
+        return origins
+
+    @field_validator('allowed_hosts')
+    @classmethod
+    def validate_hosts(cls, hosts: tuple[str, ...]) -> tuple[str, ...]:
+        for host in hosts:
+            if not host or any(char in host for char in '*:/?#@') or any(
+                char.isspace() for char in host
+            ):
+                raise ValueError('Use hosts explícitos, sem esquema, porta ou wildcard.')
+        return hosts
 
 
 @lru_cache
