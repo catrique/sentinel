@@ -25,7 +25,7 @@ jobs:
           pm2 --version
 
       - name: Publicar backend
-        run:
+        run: |
           find /opt/governo-digital/sentinel-api -mindepth 1 -maxdepth 1 ! -name 'apps.yml' ! -name '.env' ! -name '.venv' -exec rm -rf {} +
           cp -a ./backend/. /opt/governo-digital/sentinel-api/
 
