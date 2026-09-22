@@ -13,6 +13,10 @@ from app.modules.requests.repositories.nginx_access_log_repository import (
     NginxAccessLogRepository,
 )
 from app.modules.requests.services.application_matcher import ApplicationMatcher
+from app.modules.server.collectors.system_metrics_collector import (
+    SystemMetricsCollector,
+)
+from app.modules.server.services.system_metrics_sampler import SystemMetricsSampler
 from app.security.client_ip import ClientIPResolver
 from app.security.ip_allowlist import IPAllowlistMiddleware
 
@@ -33,7 +37,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         max_events=settings.nginx_max_events,
         application_matcher=ApplicationMatcher.from_config(apps_config),
     )
-    yield
+    sampler = SystemMetricsSampler(SystemMetricsCollector(settings))
+    app.state.system_metrics_sampler = sampler
+    sampler.start()
+    try:
+        yield
+    finally:
+        sampler.stop()
 
 
 def create_app() -> FastAPI:

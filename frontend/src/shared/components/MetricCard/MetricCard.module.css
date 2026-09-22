@@ -65,3 +65,22 @@
 .info {
   --meter-color: var(--info);
 }
+.trend {
+  padding-top: 9px;
+}
+.trend dl {
+  display: flex;
+  gap: 16px;
+  margin: 0;
+}
+.trend dl div {
+  display: flex;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: 9px;
+}
+.trend dd {
+  margin: 0;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}

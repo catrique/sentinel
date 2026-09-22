@@ -3,6 +3,10 @@ import { formatDateTime } from '../../../shared/formatters/format-date-time';
 import { formatPercentage } from '../../../shared/formatters/format-percentage';
 import { formatUptime } from '../../../shared/formatters/format-uptime';
 import type { Metric, StatusTone } from '../../../shared/models/metric.model';
+import {
+  summarizeCpuHistory,
+  type CpuHistorySample,
+} from '../../server/helpers/append-cpu-history';
 import type { ServerOverview } from '../../server/queries/get-server-overview/get-server-overview.model';
 
 function usageTone(percent: number): StatusTone {
@@ -13,7 +17,10 @@ function usageTone(percent: number): StatusTone {
 
 export function serverOverviewToDashboardMetrics(
   overview: ServerOverview,
+  cpuHistory: readonly CpuHistorySample[],
 ): Metric[] {
+  const cpuTrend = summarizeCpuHistory(cpuHistory, overview.cpu.percent);
+
   return [
     {
       label: 'CPU',
@@ -21,6 +28,7 @@ export function serverOverviewToDashboardMetrics(
       description: `${overview.cpu.logical_cores ?? '—'} processadores lógicos`,
       progress: overview.cpu.percent,
       tone: usageTone(overview.cpu.percent),
+      trend: cpuTrend,
     },
     {
       label: 'Memória RAM',

@@ -20,7 +20,7 @@ export function ResourceUsage({ overview }: { overview: ServerOverview }) {
         label='Memória RAM'
         value={formatPercentage(overview.memory.percent)}
         percent={overview.memory.percent}
-        detail={`${formatBytes(overview.memory.used_bytes)} / ${formatBytes(overview.memory.total_bytes)}`}
+        detail={`Usado ${formatBytes(overview.memory.used_bytes)} · Disponível ${formatBytes(overview.memory.available_bytes)} · Total ${formatBytes(overview.memory.total_bytes)}`}
       />
       <ServerMetricCard
         label='Disco'

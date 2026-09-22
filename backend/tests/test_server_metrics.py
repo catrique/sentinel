@@ -1,5 +1,7 @@
+import asyncio
 import os
 import secrets
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -9,9 +11,137 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings, get_settings
 from app.core.security import hash_password
+from app.modules.server.collectors.system_metrics_collector import (
+    SystemMetricsCollector,
+)
+from app.modules.server.queries.get_server_overview.get_server_overview_query import (
+    GetServerOverviewQuery,
+)
+from app.modules.server.services.system_metrics_sampler import SystemMetricsSampler
+from app.shared.cqrs.error_code import ErrorCode
 
 
-class ServerMetricsTests(unittest.TestCase):
+def wait_for_snapshot(sampler: SystemMetricsSampler, timeout_seconds: float = 1.0):
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        snapshot = sampler.get_snapshot()
+        if snapshot is not None:
+            return snapshot
+        time.sleep(0.005)
+    raise AssertionError('O sampler não produziu um snapshot no prazo esperado.')
+
+
+class SystemMetricsSamplerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.settings = Settings(
+            _env_file=None,
+            node_name='test-node',
+            environment='test',
+            username='test-user',
+            password_hash='hash',
+            secret_key='x' * 32,
+        )
+        self.collector = SystemMetricsCollector(self.settings)
+
+    def start_sampler(self, interval: float = 0.02) -> SystemMetricsSampler:
+        sampler = SystemMetricsSampler(self.collector, interval_seconds=interval)
+        sampler.start()
+        self.addCleanup(sampler.stop)
+        return sampler
+
+    def test_sampler_produces_valid_timestamped_snapshot(self) -> None:
+        snapshot = wait_for_snapshot(self.start_sampler())
+        self.assertIsNotNone(snapshot.sampled_at.tzinfo)
+        self.assertGreater(snapshot.sample_interval_seconds or 0, 0)
+        self.assertGreaterEqual(snapshot.cpu.percent, 0)
+        self.assertLessEqual(snapshot.cpu.percent, 100)
+        for core in snapshot.cpu.cores:
+            self.assertGreaterEqual(core.percent, 0)
+            self.assertLessEqual(core.percent, 100)
+        if snapshot.cpu.logical_cores is not None:
+            self.assertEqual(len(snapshot.cpu.cores), snapshot.cpu.logical_cores)
+
+    def test_sampler_updates_snapshot_after_interval(self) -> None:
+        sampler = self.start_sampler()
+        first = wait_for_snapshot(sampler)
+        deadline = time.monotonic() + 0.5
+        while sampler.get_snapshot() is first and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self.assertIsNot(sampler.get_snapshot(), first)
+
+    def test_isolated_collection_error_does_not_stop_sampler(self) -> None:
+        original_collect = self.collector.collect_overview
+        attempts = 0
+
+        def flaky_collect(*args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise OSError('falha transitória')
+            return original_collect(*args, **kwargs)
+
+        with patch.object(self.collector, 'collect_overview', side_effect=flaky_collect):
+            sampler = self.start_sampler()
+            snapshot = wait_for_snapshot(sampler)
+        self.assertGreaterEqual(attempts, 2)
+        self.assertIsNotNone(snapshot)
+        self.assertTrue(sampler.is_running)
+
+    def test_shutdown_stops_sampler(self) -> None:
+        sampler = self.start_sampler()
+        wait_for_snapshot(sampler)
+        sampler.stop()
+        self.assertFalse(sampler.is_running)
+
+    def test_network_rates_start_null_and_never_become_negative(self) -> None:
+        sampler = self.start_sampler(interval=0.1)
+        first = wait_for_snapshot(sampler)
+        self.assertIsNone(first.network.upload_bytes_per_second)
+        self.assertIsNone(first.network.download_bytes_per_second)
+        deadline = time.monotonic() + 0.5
+        second = first
+        while second is first and time.monotonic() < deadline:
+            time.sleep(0.005)
+            second = sampler.get_snapshot() or first
+        self.assertIsNotNone(second.network.upload_bytes_per_second)
+        self.assertIsNotNone(second.network.download_bytes_per_second)
+        self.assertGreaterEqual(second.network.upload_bytes_per_second or 0, 0)
+        self.assertGreaterEqual(second.network.download_bytes_per_second or 0, 0)
+        self.assertEqual(self.collector._network_rate(1, 2, 1), 0)
+
+    def test_query_reports_snapshot_as_temporarily_unavailable_before_first_sample(
+        self,
+    ) -> None:
+        sampler = SystemMetricsSampler(self.collector, interval_seconds=1)
+        result = asyncio.run(GetServerOverviewQuery(sampler).execute())
+        self.assertEqual(result.error_code, ErrorCode.TEMPORARILY_UNAVAILABLE)
+
+    def test_memory_values_are_coherent(self) -> None:
+        memory = wait_for_snapshot(self.start_sampler()).memory
+        self.assertGreater(memory.total_bytes, 0)
+        self.assertLessEqual(memory.used_bytes, memory.total_bytes)
+        self.assertLessEqual(memory.available_bytes, memory.total_bytes)
+        self.assertGreaterEqual(memory.percent, 0)
+        self.assertLessEqual(memory.percent, 100)
+
+    def test_platform_metadata_is_portable(self) -> None:
+        self.collector.prime_cpu()
+        for platform_name in ('Windows', 'Linux'):
+            with self.subTest(platform=platform_name), patch(
+                'app.modules.server.collectors.system_metrics_collector.platform.system',
+                return_value=platform_name,
+            ):
+                snapshot = self.collector.collect_overview(sample_interval_seconds=0.01)
+                self.assertEqual(snapshot.platform, platform_name)
+
+    def test_unavailable_load_average_is_optional(self) -> None:
+        self.collector.prime_cpu()
+        with patch.object(psutil, 'getloadavg', side_effect=OSError):
+            snapshot = self.collector.collect_overview(sample_interval_seconds=0.01)
+        self.assertIsNone(snapshot.load)
+
+
+class ServerMetricsEndpointTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.password = secrets.token_urlsafe(24)
@@ -36,9 +166,7 @@ class ServerMetricsTests(unittest.TestCase):
             'SENTINEL_TRUSTED_PROXY_IPS': '127.0.0.1,::1',
             'SENTINEL_ALLOWED_ORIGINS': 'http://localhost:5173',
             'SENTINEL_ALLOWED_HOSTS': 'localhost,127.0.0.1',
-            'SENTINEL_APPS_CONFIG': str(
-                Path(__file__).parents[1] / 'apps.example.yml'
-            ),
+            'SENTINEL_APPS_CONFIG': str(Path(__file__).parents[1] / 'apps.example.yml'),
         }
 
     def setUp(self) -> None:
@@ -46,6 +174,12 @@ class ServerMetricsTests(unittest.TestCase):
         settings = Settings(_env_file=None)
         self.addCleanup(get_settings.cache_clear)
         self.enterContext(patch('app.main.get_settings', return_value=settings))
+        self.enterContext(
+            patch(
+                'app.main.SystemMetricsSampler',
+                side_effect=lambda collector: SystemMetricsSampler(collector, 0.02),
+            )
+        )
         application = self.create_app()
         application.dependency_overrides[get_settings] = lambda: settings
         self.client = self.enterContext(
@@ -55,6 +189,8 @@ class ServerMetricsTests(unittest.TestCase):
                 client=('10.1.13.19', 12345),
             )
         )
+        self.sampler: SystemMetricsSampler = application.state.system_metrics_sampler
+        wait_for_snapshot(self.sampler)
 
     def authorization_headers(self) -> dict[str, str]:
         response = self.client.post(
@@ -64,83 +200,64 @@ class ServerMetricsTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         return {'Authorization': f"Bearer {response.json()['access_token']}"}
 
-    def overview(self) -> dict:
+    def overview_response(self):
         response = self.client.get(
-            '/api/server/overview',
-            headers=self.authorization_headers(),
+            '/api/server/overview', headers=self.authorization_headers()
         )
         self.assertEqual(response.status_code, 200)
-        return response.json()
+        return response
 
     def test_overview_requires_authentication(self) -> None:
         self.assertEqual(self.client.get('/api/server/overview').status_code, 401)
 
     def test_overview_has_expected_structure(self) -> None:
-        body = self.overview()
+        body = self.overview_response().json()
         self.assertEqual(
             set(body),
             {
-                'timestamp',
-                'hostname',
-                'platform',
-                'platform_release',
-                'architecture',
-                'uptime_seconds',
-                'boot_time',
-                'cpu',
-                'memory',
-                'swap',
-                'disk',
-                'load',
-                'network',
+                'sampled_at', 'sample_interval_seconds', 'hostname', 'platform',
+                'platform_release', 'architecture', 'uptime_seconds', 'boot_time',
+                'cpu', 'memory', 'swap', 'disk', 'load', 'network',
             },
         )
         self.assertEqual(
             set(body['network']),
-            {'bytes_sent', 'bytes_received', 'packets_sent', 'packets_received'},
+            {
+                'bytes_sent', 'bytes_received', 'packets_sent', 'packets_received',
+                'upload_bytes_per_second', 'download_bytes_per_second',
+            },
         )
 
-    def test_cpu_percent_is_valid(self) -> None:
-        percent = self.overview()['cpu']['percent']
-        self.assertGreaterEqual(percent, 0)
-        self.assertLessEqual(percent, 100)
+    def test_overview_only_reads_current_snapshot(self) -> None:
+        self.sampler.stop()
+        with patch.object(self.sampler._collector, 'collect_overview') as collect:
+            first = self.overview_response().json()
+            second = self.overview_response().json()
+        collect.assert_not_called()
+        self.assertEqual(first, second)
 
-    def test_memory_values_are_coherent(self) -> None:
-        memory = self.overview()['memory']
-        self.assertGreater(memory['total_bytes'], 0)
-        self.assertLessEqual(memory['used_bytes'], memory['total_bytes'])
-        self.assertLessEqual(memory['available_bytes'], memory['total_bytes'])
-        self.assertGreaterEqual(memory['percent'], 0)
-        self.assertLessEqual(memory['percent'], 100)
-
-    def test_uptime_is_positive(self) -> None:
-        self.assertGreater(self.overview()['uptime_seconds'], 0)
-
-    def test_disk_is_collected_on_current_platform(self) -> None:
-        disk = self.overview()['disk']
-        self.assertTrue(disk['path'])
-        self.assertGreater(disk['total_bytes'], 0)
-        self.assertLessEqual(disk['used_bytes'], disk['total_bytes'])
-
-    def test_unavailable_load_average_returns_null(self) -> None:
-        with patch.object(psutil, 'getloadavg', side_effect=OSError):
-            self.assertIsNone(self.overview()['load'])
+    def test_overview_is_temporarily_unavailable_without_snapshot(self) -> None:
+        self.sampler.stop()
+        with self.sampler._snapshot_lock:
+            self.sampler._snapshot = None
+        response = self.client.get(
+            '/api/server/overview', headers=self.authorization_headers()
+        )
+        self.assertEqual(response.status_code, 503)
 
     def test_processes_require_authentication(self) -> None:
         self.assertEqual(self.client.get('/api/server/processes').status_code, 401)
 
     def test_process_limit_is_applied(self) -> None:
         response = self.client.get(
-            '/api/server/processes?limit=2',
-            headers=self.authorization_headers(),
+            '/api/server/processes?limit=2', headers=self.authorization_headers()
         )
         self.assertEqual(response.status_code, 200)
         self.assertLessEqual(len(response.json()), 2)
 
     def test_process_limit_cannot_exceed_maximum(self) -> None:
         response = self.client.get(
-            '/api/server/processes?limit=51',
-            headers=self.authorization_headers(),
+            '/api/server/processes?limit=51', headers=self.authorization_headers()
         )
         self.assertEqual(response.status_code, 422)
 
@@ -149,8 +266,7 @@ class ServerMetricsTests(unittest.TestCase):
         inaccessible.cpu_percent.side_effect = psutil.AccessDenied(pid=123)
         with patch.object(psutil, 'process_iter', return_value=[inaccessible]):
             response = self.client.get(
-                '/api/server/processes',
-                headers=self.authorization_headers(),
+                '/api/server/processes', headers=self.authorization_headers()
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [])

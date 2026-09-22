@@ -13,8 +13,8 @@ import { GetServerOverviewQuery } from '../queries/get-server-overview/get-serve
 import type { ServerProcess } from '../queries/get-top-processes/get-top-processes.model';
 import { GetTopProcessesQuery } from '../queries/get-top-processes/get-top-processes.query';
 
-const OVERVIEW_INTERVAL_MS = 5_000;
-const PROCESSES_INTERVAL_MS = 10_000;
+const OVERVIEW_INTERVAL_MS = 2_000;
+const PROCESSES_INTERVAL_MS = 5_000;
 
 export type PollingEvent<T> =
   | { kind: 'success'; data: T }

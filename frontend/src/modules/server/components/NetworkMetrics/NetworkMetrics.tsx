@@ -2,17 +2,10 @@ import { ArrowDown, ArrowUp } from 'lucide-react';
 
 import { formatBytes } from '../../../../shared/formatters/format-bytes';
 import { formatBytesPerSecond } from '../../../../shared/formatters/format-bytes-per-second';
-import type { NetworkRates } from '../../helpers/calculate-network-rates';
 import type { ServerNetworkMetrics } from '../../queries/get-server-overview/get-server-overview.model';
 import styles from './NetworkMetrics.module.css';
 
-export function NetworkMetrics({
-  network,
-  rates,
-}: {
-  network: ServerNetworkMetrics;
-  rates: NetworkRates;
-}) {
+export function NetworkMetrics({ network }: { network: ServerNetworkMetrics }) {
   const metrics = [
     {
       label: 'Recebido',
@@ -28,14 +21,14 @@ export function NetworkMetrics({
     },
     {
       label: 'Download atual',
-      value: formatBytesPerSecond(rates.downloadBytesPerSecond),
-      detail: 'Desde a amostra anterior',
+      value: formatBytesPerSecond(network.download_bytes_per_second),
+      detail: 'Calculado pelo sampler',
       icon: ArrowDown,
     },
     {
       label: 'Upload atual',
-      value: formatBytesPerSecond(rates.uploadBytesPerSecond),
-      detail: 'Desde a amostra anterior',
+      value: formatBytesPerSecond(network.upload_bytes_per_second),
+      detail: 'Calculado pelo sampler',
       icon: ArrowUp,
     },
   ];

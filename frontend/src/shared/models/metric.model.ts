@@ -7,6 +7,11 @@ export interface Metric {
   description: string;
   progress?: number;
   tone?: StatusTone;
+  trend?: {
+    values: number[];
+    average: number;
+    peak: number;
+  };
 }
 
 export interface ChartPoint {

@@ -1,4 +1,6 @@
+import { formatPercentage } from '../../formatters/format-percentage';
 import type { Metric } from '../../models/metric.model';
+import { Sparkline } from '../Sparkline/Sparkline';
 import styles from './MetricCard.module.css';
 
 export function MetricCard({
@@ -8,6 +10,7 @@ export function MetricCard({
   description,
   progress,
   tone = 'info',
+  trend,
 }: Metric) {
   return (
     <article className={styles.card} aria-label={label}>
@@ -26,6 +29,24 @@ export function MetricCard({
         />
       )}
       <p className={styles.description}>{description}</p>
+      {trend && (
+        <div className={styles.trend}>
+          <dl>
+            <div>
+              <dt>Média 60s</dt>
+              <dd>{formatPercentage(trend.average)}</dd>
+            </div>
+            <div>
+              <dt>Pico 60s</dt>
+              <dd>{formatPercentage(trend.peak)}</dd>
+            </div>
+          </dl>
+          <Sparkline
+            values={trend.values}
+            label={`Tendência de ${label} nas amostras dos últimos 60 segundos`}
+          />
+        </div>
+      )}
     </article>
   );
 }

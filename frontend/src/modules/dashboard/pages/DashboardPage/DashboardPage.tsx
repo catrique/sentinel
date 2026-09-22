@@ -15,7 +15,7 @@ import { dashboardMock } from '../../mocks/dashboard.mock';
 import styles from './DashboardPage.module.css';
 
 export function DashboardPage() {
-  const { overview, error } = useServerOverview();
+  const { overview, cpuHistory, error } = useServerOverview();
   const { overview: requestsOverview, error: requestsError } =
     useRequestsOverview();
 
@@ -58,7 +58,9 @@ export function DashboardPage() {
           <span> · Tráfego obtido do log estruturado do Nginx.</span>
         </p>
       </div>
-      <MetricGrid metrics={serverOverviewToDashboardMetrics(overview)} />
+      <MetricGrid
+        metrics={serverOverviewToDashboardMetrics(overview, cpuHistory)}
+      />
       <Panel
         title='Tráfego de requisições'
         description='Visão atual da coleta estruturada do Nginx'

@@ -2,6 +2,10 @@ export interface ServerCpuMetrics {
   percent: number;
   physical_cores: number | null;
   logical_cores: number | null;
+  cores: Array<{
+    index: number;
+    percent: number;
+  }>;
 }
 
 export interface ServerMemoryMetrics {
@@ -9,6 +13,8 @@ export interface ServerMemoryMetrics {
   total_bytes: number;
   used_bytes: number;
   available_bytes: number;
+  cached_bytes: number | null;
+  buffers_bytes: number | null;
 }
 
 export interface ServerSwapMetrics {
@@ -36,10 +42,13 @@ export interface ServerNetworkMetrics {
   bytes_received: number;
   packets_sent: number;
   packets_received: number;
+  upload_bytes_per_second: number | null;
+  download_bytes_per_second: number | null;
 }
 
 export interface ServerOverview {
-  timestamp: string;
+  sampled_at: string;
+  sample_interval_seconds: number | null;
   hostname: string;
   platform: string;
   platform_release: string;

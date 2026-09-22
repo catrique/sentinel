@@ -11,6 +11,7 @@ from fastapi import Depends
 
 from app.core.config import Settings, get_settings
 from app.modules.server.queries.get_server_overview.get_server_overview_schema import (
+    CpuCoreMetrics,
     CpuMetrics,
     DiskMetrics,
     LoadMetrics,
@@ -24,7 +25,6 @@ from app.modules.server.queries.get_top_processes.get_top_processes_schema impor
 )
 
 PROCESS_CPU_SAMPLE_SECONDS = 0.1
-SYSTEM_CPU_SAMPLE_SECONDS = 0.1
 PROCESS_ERRORS = (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess)
 
 
@@ -35,33 +35,51 @@ class SystemMetricsCollector:
     ) -> None:
         self.disk_path = settings.system_disk_path or self._default_disk_path()
 
-    def collect_overview(self) -> ServerOverviewResponse:
-        timestamp = datetime.now(timezone.utc)
+    def prime_cpu(self) -> None:
+        """Initialize psutil's thread-local, non-blocking CPU counters."""
+        psutil.cpu_percent(interval=None)
+        psutil.cpu_percent(interval=None, percpu=True)
+
+    def collect_overview(
+        self,
+        previous: ServerOverviewResponse | None = None,
+        sample_interval_seconds: float | None = None,
+    ) -> ServerOverviewResponse:
+        sampled_at = datetime.now(timezone.utc)
         boot_timestamp = psutil.boot_time()
         memory = psutil.virtual_memory()
         disk = psutil.disk_usage(str(self.disk_path))
         network = psutil.net_io_counters()
+        core_percentages = psutil.cpu_percent(interval=None, percpu=True)
 
         return ServerOverviewResponse(
-            timestamp=timestamp,
+            sampled_at=sampled_at,
+            sample_interval_seconds=sample_interval_seconds,
             hostname=socket.gethostname(),
             platform=platform.system(),
             platform_release=platform.release(),
             architecture=platform.machine(),
-            uptime_seconds=max(0, int(timestamp.timestamp() - boot_timestamp)),
+            uptime_seconds=max(0, int(sampled_at.timestamp() - boot_timestamp)),
             boot_time=datetime.fromtimestamp(boot_timestamp, timezone.utc),
             cpu=CpuMetrics(
-                percent=self._bounded_percent(
-                    psutil.cpu_percent(interval=SYSTEM_CPU_SAMPLE_SECONDS)
-                ),
+                percent=self._bounded_percent(psutil.cpu_percent(interval=None)),
                 physical_cores=psutil.cpu_count(logical=False),
                 logical_cores=psutil.cpu_count(logical=True),
+                cores=[
+                    CpuCoreMetrics(
+                        index=index,
+                        percent=self._bounded_percent(percent),
+                    )
+                    for index, percent in enumerate(core_percentages)
+                ],
             ),
             memory=MemoryMetrics(
                 percent=self._bounded_percent(memory.percent),
                 total_bytes=memory.total,
                 used_bytes=memory.used,
                 available_bytes=memory.available,
+                cached_bytes=self._optional_non_negative(memory, 'cached'),
+                buffers_bytes=self._optional_non_negative(memory, 'buffers'),
             ),
             swap=self._swap_metrics(),
             disk=DiskMetrics(
@@ -77,6 +95,16 @@ class SystemMetricsCollector:
                 bytes_received=network.bytes_recv,
                 packets_sent=network.packets_sent,
                 packets_received=network.packets_recv,
+                upload_bytes_per_second=self._network_rate(
+                    network.bytes_sent,
+                    previous.network.bytes_sent if previous else None,
+                    sample_interval_seconds,
+                ),
+                download_bytes_per_second=self._network_rate(
+                    network.bytes_recv,
+                    previous.network.bytes_received if previous else None,
+                    sample_interval_seconds,
+                ),
             ),
         )
 
@@ -132,6 +160,21 @@ class SystemMetricsCollector:
     @staticmethod
     def _bounded_percent(value: float) -> float:
         return min(100.0, max(0.0, float(value)))
+
+    @staticmethod
+    def _optional_non_negative(source: object, name: str) -> int | None:
+        value = getattr(source, name, None)
+        return max(0, int(value)) if value is not None else None
+
+    @staticmethod
+    def _network_rate(
+        current: int,
+        previous: int | None,
+        interval_seconds: float | None,
+    ) -> float | None:
+        if previous is None or interval_seconds is None or interval_seconds <= 0:
+            return None
+        return max(0.0, (current - previous) / interval_seconds)
 
     @staticmethod
     def _load_average() -> LoadMetrics | None:

@@ -1,28 +1,25 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import {
-  calculateNetworkRates,
-  emptyNetworkRates,
-  type NetworkRates,
-} from '../helpers/calculate-network-rates';
+  appendCpuHistory,
+  type CpuHistorySample,
+} from '../helpers/append-cpu-history';
 import { serverErrorMessage } from '../helpers/server-error-message';
 import type { ServerOverview } from '../queries/get-server-overview/get-server-overview.model';
 import { serverMonitoringService } from '../services/server-monitoring.service';
 
 interface ServerOverviewState {
   overview: ServerOverview | null;
-  networkRates: NetworkRates;
+  cpuHistory: CpuHistorySample[];
   error: string | null;
 }
 
 export function useServerOverview(): ServerOverviewState {
   const [state, setState] = useState<ServerOverviewState>({
     overview: null,
-    networkRates: emptyNetworkRates,
+    cpuHistory: [],
     error: null,
   });
-  const previousOverview = useRef<ServerOverview | null>(null);
-
   useEffect(() => {
     const subscription = serverMonitoringService.watchOverview().subscribe({
       next: (event) => {
@@ -34,12 +31,11 @@ export function useServerOverview(): ServerOverviewState {
           return;
         }
 
-        const networkRates = calculateNetworkRates(
-          previousOverview.current,
-          event.data,
-        );
-        previousOverview.current = event.data;
-        setState({ overview: event.data, networkRates, error: null });
+        setState((current) => ({
+          overview: event.data,
+          cpuHistory: appendCpuHistory(current.cpuHistory, event.data),
+          error: null,
+        }));
       },
     });
 

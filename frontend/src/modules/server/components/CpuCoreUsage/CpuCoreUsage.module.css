@@ -1,0 +1,66 @@
+.panel {
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.panel > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+.panel h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.panel header p {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.panel header strong {
+  font: 600 22px var(--font-mono);
+}
+.cores {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 24px;
+  margin-top: 20px;
+}
+.core > div {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.core strong {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+.core meter {
+  display: block;
+  width: 100%;
+  height: 4px;
+  appearance: none;
+  border: 0;
+  background: var(--border);
+}
+.core meter::-webkit-meter-bar {
+  height: 4px;
+  border: 0;
+  background: var(--border);
+}
+.core meter::-webkit-meter-optimum-value {
+  background: var(--accent);
+}
+.core meter::-moz-meter-bar {
+  background: var(--accent);
+}
+@media (max-width: 600px) {
+  .cores {
+    grid-template-columns: 1fr;
+  }
+}
