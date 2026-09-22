@@ -25,7 +25,7 @@ Copie o resultado para `SENTINEL_SECRET_KEY`. O backend interrompe a inicializa�
 python -m app
 ```
 
-A API estará em `http://127.0.0.1:9000`; o health check público estará em `http://127.0.0.1:9000/health`.
+A API estará em `http://127.0.0.1:9000`. A allowlist protege também `/health`; a porta do backend não possui endpoints HTTP públicos.
 
 Para desenvolvimento com reload, use `uvicorn app.main:app --reload --host 127.0.0.1 --port 9000 --no-proxy-headers --no-access-log`.
 
@@ -59,13 +59,57 @@ SENTINEL_NGINX_MAX_EVENTS=200000
 
 O usuário que executa o Sentinel precisa de permissão **somente de leitura** no arquivo configurado. Conceda essa permissão por grupo ou ACL de acordo com a política do servidor; não use `chmod 777`. O Sentinel não altera permissões, não executa `chmod`/`chown`, não modifica `/etc/nginx` e não recarrega o Nginx.
 
-Quando a coleta está desabilitada, o arquivo não existe ou não pode ser lido, a API continua operando e retorna um estado controlado sem revelar o caminho. O cache incremental mantém no máximo `SENTINEL_NGINX_MAX_EVENTS`, detecta append, truncamento e rotação e informa quando a cobertura é parcial.
+Quando a coleta está desabilitada, não configurada, o arquivo não existe ou não pode ser lido, a API continua operando e retorna estado, existência, legibilidade, cobertura e última ingestão sem revelar o caminho. Ausência da fonte produz métricas HTTP `null`, nunca zeros sintéticos. Um arquivo legível e vazio representa coleta ativa com zero requests. O cache incremental mantém no máximo `SENTINEL_NGINX_MAX_EVENTS`, detecta append, truncamento e rotação e informa quando a cobertura é parcial.
 
-O fluxo é **allowlist de IP → TrustedHost → CORS → JWT → Query/Command**. A restrição cobre `/api` e `/api/*`, inclusive login e preflight, antes de ler credenciais. Um IP bloqueado recebe `403` com `{"detail":"Acesso não autorizado."}`. `/health` não exige IP autorizado nem JWT e retorna somente `{"status":"ok"}`, desde que o Host esteja permitido.
+O fluxo é **allowlist de IP → TrustedHost → CORS → JWT → Query/Command**. No Uvicorn 0.53 usado pelo projeto, `--root-path /sentinel-api` faz o `scope["path"]` recebido pelo middleware começar com `/sentinel-api`, embora o roteador ainda encontre `/api/...`. Por isso, a restrição cobre todo request HTTP do backend e não depende de path ou `root_path`, inclusive login, health check, preflight e rotas futuras. Um IP bloqueado recebe `403` com `{"detail":"Acesso não autorizado."}` antes da leitura de credenciais.
 
 Headers `X-Forwarded-For` e `X-Real-IP` só são considerados quando o IP da conexão pertence à lista de proxies confiáveis. A cadeia `X-Forwarded-For` é percorrida da direita para a esquerda, até o primeiro IP não confiável, evitando aceitar um IP forjado à esquerda. `X-Real-IP` é usado apenas quando `X-Forwarded-For` não existe. Endereços inválidos no trecho confiável bloqueiam a requisição. Os proxies confiáveis devem acrescentar o IP real da conexão ao `X-Forwarded-For` ou sobrescrever `X-Real-IP`; nunca repassar esses valores cegamente.
 
-**Inicialização:** `python -m app` usa host/porta do `.env` e desativa a reescrita de IP pelo Uvicorn. Se a instalação existente iniciar Uvicorn diretamente, seus argumentos devem incluir `--no-proxy-headers`, inclusive sob PM2. Isso preserva o IP da conexão para a validação de confiança feita pelo Sentinel. O novo entrypoint também desativa access logs, que incluem query strings potencialmente sensíveis; no comando direto, use `--no-access-log`. O middleware não registra credenciais nem tentativas bloqueadas. Nenhuma configuração de PM2, workflow ou Nginx foi alterada. Veja a [documentação do Uvicorn sobre proxy headers](https://www.uvicorn.org/settings/#http).
+Para validar no servidor sem usar um token real nos comandos abaixo, substitua `SEU_HOST` por um host presente em `SENTINEL_ALLOWED_HOSTS`:
+
+```bash
+# Simula cliente externo chegando pelo proxy confiável: esperado HTTP 403
+curl -i http://127.0.0.1:9000/api/status \
+  -H 'Host: SEU_HOST' \
+  -H 'X-Forwarded-For: 179.84.134.86'
+
+# IP autorizado, sem JWT: esperado HTTP 401
+curl -i http://127.0.0.1:9000/api/status \
+  -H 'Host: SEU_HOST' \
+  -H 'X-Forwarded-For: 10.1.13.19'
+```
+
+Depois, confirme pelo navegador: rede autorizada e credenciais corretas devem acessar os endpoints com `200`; em 4G/5G, as mesmas credenciais devem receber `403`. Para testar JWT por linha de comando, use apenas um placeholder local como `Authorization: Bearer <TOKEN_DE_TESTE>` e descarte o token ao final; não registre nem publique seu valor.
+
+**Inicialização:** `python -m app` usa host/porta do `.env` e desativa a reescrita de IP pelo Uvicorn. Se a instalação existente iniciar Uvicorn diretamente, seus argumentos devem incluir `--no-proxy-headers`, inclusive sob PM2. Isso preserva o peer TCP para a validação de confiança feita pelo Sentinel. O entrypoint também desativa access logs, que incluem query strings potencialmente sensíveis; no comando direto, use `--no-access-log`. Requests bloqueados geram somente um log discreto com IP resolvido, método e path, sem headers, query string ou corpo. O comando de criação do processo PM2 não está versionado neste repositório; a configuração existente no servidor deve ser conferida manualmente. Veja a [documentação do Uvicorn sobre proxy headers](https://www.uvicorn.org/settings/#http).
+
+## Monitoramento de processos das aplicações
+
+O PM2 fornece nome, PID, status, `pm_uptime` e `pm2_env.restart_time` em um snapshot compartilhado com cache curto. CPU e RSS não usam `monit`: um sampler central consulta os PIDs com `psutil` a cada dois segundos. A primeira chamada de CPU apenas prepara o contador e retorna `null`; a leitura seguinte passa a ser válida. Trocas de PID reiniciam esse processo, e falhas de acesso ou processos encerrados aparecem como indisponíveis em vez de zero.
+
+Applications correlaciona esses snapshots com o repositório incremental de Requests usando as regras `request_matching` do `apps.yml`. Contagens, latência, erros e último acesso só são preenchidos quando a fonte HTTP está ativa.
+
+## Ativação manual do log Nginx
+
+O snippet minimalista está em [`deploy/nginx-sentinel.conf.example`](deploy/nginx-sentinel.conf.example). O `log_format sentinel_json` deve ficar no contexto `http`; o `access_log` deve ficar no `server` que atende `/sentinel/` e `/sentinel-api/`. Ele usa `$uri`, sem query string, e não registra Authorization, cookies, corpo, referer ou user-agent.
+
+Depois de adaptar o hostname e os caminhos, um administrador deve executar manualmente:
+
+```bash
+sudo nginx -t
+sudo systemctl reload nginx
+sudo test -f /var/log/nginx/sentinel-access.log
+sudo tail -n 1 /var/log/nginx/sentinel-access.log
+```
+
+Conceda ao usuário real do processo Sentinel somente leitura no arquivo, por exemplo com uma ACL específica (substitua `sentinel`):
+
+```bash
+sudo setfacl -m u:sentinel:r-- /var/log/nginx/sentinel-access.log
+sudo -u sentinel test -r /var/log/nginx/sentinel-access.log
+```
+
+A rotação do log deve reaplicar a mesma ACL ao novo arquivo segundo a política do servidor. O Sentinel não escreve nesse log, não altera Nginx, permissões ou sudoers e não executa reload.
 
 Em produção, configure `SENTINEL_ALLOWED_HOSTS` com o hostname/IP usado para acessar o Sentinel (sem esquema ou porta) e mantenha `127.0.0.1`/`localhost` se usados pelo health check local. Configure `SENTINEL_ALLOWED_ORIGINS` com origens completas, sem caminho ou barra final. Não há wildcard: CORS permite apenas `GET`, `POST`, `Authorization` e `Content-Type`, além dos headers simples do protocolo. Para desenvolvimento local, autorize explicitamente o IP observado pela API; o proxy atual do Vite conecta por loopback, que não está na allowlist de clientes do exemplo. Não amplie a allowlist de produção para resolver uma configuração local.
 
@@ -102,7 +146,7 @@ As diferenças privadas do backend ficam em `backend/.env` e `backend/apps.yml`.
 
 ## Endpoints
 
-- `GET /health`: health check público.
+- `GET /health`: health check protegido pela allowlist de IP.
 - `POST /api/auth/token`: recebe `username` e `password` em JSON e retorna o Bearer Token.
 - `GET /api/status`: exige `Authorization: Bearer <token>`.
 - `GET /api/server/overview`: recursos e identidade atuais do host; exige Bearer Token.
