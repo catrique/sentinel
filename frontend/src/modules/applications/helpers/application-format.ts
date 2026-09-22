@@ -1,7 +1,8 @@
 import { formatDateTime } from '../../../shared/formatters/format-date-time';
 import { formatNumber } from '../../../shared/utils/format';
 
-export function formatBytes(value: number): string {
+export function formatBytes(value: number | null): string {
+  if (value === null) return '—';
   if (value < 1024) return `${value} B`;
   const units = ['KB', 'MB', 'GB', 'TB'];
   let amount = value / 1024;
@@ -25,4 +26,24 @@ export function formatDuration(seconds: number | null): string {
 
 export function formatOptionalDate(value: string | null): string {
   return value ? formatDateTime(value) : '—';
+}
+
+export function formatRelativeDate(value: string | null): string {
+  if (!value) return '—';
+  const timestamp = new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) return '—';
+  const seconds = Math.round((timestamp - Date.now()) / 1_000);
+  const absoluteSeconds = Math.abs(seconds);
+  const [amount, unit] =
+    absoluteSeconds < 60
+      ? [seconds, 'second']
+      : absoluteSeconds < 3_600
+        ? [Math.round(seconds / 60), 'minute']
+        : absoluteSeconds < 86_400
+          ? [Math.round(seconds / 3_600), 'hour']
+          : [Math.round(seconds / 86_400), 'day'];
+  return new Intl.RelativeTimeFormat('pt-BR', { numeric: 'auto' }).format(
+    amount,
+    unit as Intl.RelativeTimeFormatUnit,
+  );
 }

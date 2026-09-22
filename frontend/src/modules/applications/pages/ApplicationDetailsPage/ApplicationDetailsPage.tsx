@@ -42,6 +42,17 @@ export function ApplicationDetailsPage() {
     );
   }
 
+  const hasHttpTelemetry = app.request_telemetry_status === 'active';
+  const telemetryStatusLabel = {
+    active: 'Ativa',
+    disabled: 'Desabilitada',
+    unavailable: 'Indisponível',
+    not_configured: 'Não configurada',
+  }[app.request_telemetry_status];
+  const telemetryDescription = hasHttpTelemetry
+    ? 'Dados do log estruturado do Nginx'
+    : `Telemetria HTTP: ${telemetryStatusLabel.toLocaleLowerCase('pt-BR')}`;
+
   return (
     <PageContainer
       title={app.name}
@@ -55,11 +66,11 @@ export function ApplicationDetailsPage() {
       {error && <p className={styles.error}>{error}</p>}
       <MetricGrid
         metrics={[
-          { label: 'CPU', value: formatNumber(app.cpu_percent), unit: '%', description: 'Soma dos processos configurados' },
+          { label: 'CPU', value: formatNumber(app.cpu_percent), unit: app.cpu_percent === null ? undefined : '%', description: 'Soma dos processos disponíveis' },
           { label: 'RAM', value: formatBytes(app.memory_bytes), description: 'Memória residente total' },
-          { label: 'Requests hoje', value: formatNumber(app.requests_today), description: `${formatNumber(app.requests_last_hour)} na última hora` },
-          { label: 'P95', value: formatNumber(app.p95_ms), unit: 'ms', description: 'Latência HTTP hoje' },
-          { label: 'Erro', value: formatNumber(app.error_rate_percent), unit: '%', description: `${app['4xx']} respostas 4xx · ${app['5xx']} respostas 5xx` },
+          { label: 'Requests hoje', value: formatNumber(app.requests_today), description: hasHttpTelemetry ? `${formatNumber(app.requests_last_hour)} na última hora` : telemetryDescription },
+          { label: 'P95', value: formatNumber(app.p95_ms), unit: app.p95_ms === null ? undefined : 'ms', description: hasHttpTelemetry ? 'Latência HTTP hoje' : telemetryDescription },
+          { label: 'Erro', value: formatNumber(app.error_rate_percent), unit: app.error_rate_percent === null ? undefined : '%', description: hasHttpTelemetry ? `${formatNumber(app['4xx'])} respostas 4xx · ${formatNumber(app['5xx'])} respostas 5xx` : telemetryDescription },
           { label: 'Uptime', value: formatDuration(app.uptime_seconds), description: 'Menor uptime entre processos online' },
         ]}
       />
@@ -70,9 +81,13 @@ export function ApplicationDetailsPage() {
             { label: 'Processos', value: app.processes.map((process) => process.name).join(', ') || '—' },
             { label: 'PIDs', value: app.processes.map((process) => process.pid).filter(Boolean).join(', ') || '—' },
             { label: 'Restarts', value: formatNumber(app.restart_count) },
-            { label: 'Último restart', value: formatOptionalDate(app.last_restart_at) },
+            {
+              label: app.restart_count > 0 ? 'Último reinício / início atual' : 'Último início',
+              value: formatOptionalDate(app.last_start_at),
+            },
             { label: 'Última publicação', value: formatOptionalDate(app.last_publication_at) },
             { label: 'Último acesso', value: formatOptionalDate(app.last_access_at) },
+            { label: 'Telemetria HTTP', value: telemetryStatusLabel },
           ]}
         />
       </Panel>
@@ -93,8 +108,8 @@ export function ApplicationDetailsPage() {
           ] as const).map(([label, value]) => ({
             label,
             value: formatNumber(value),
-            unit: 'ms',
-            description: 'Latência observada',
+            unit: value === null ? undefined : 'ms',
+            description: hasHttpTelemetry ? 'Latência observada' : telemetryDescription,
           }))}
         />
       </Panel>
@@ -102,7 +117,10 @@ export function ApplicationDetailsPage() {
         {app.endpoints.length ? (
           <EndpointTable endpoints={app.endpoints} />
         ) : (
-          <EmptyState title='Sem endpoints no período' description='Ainda não há requests correlacionadas a este sistema.' />
+          <EmptyState
+            title={hasHttpTelemetry ? 'Sem endpoints no período' : 'Sem telemetria HTTP'}
+            description={hasHttpTelemetry ? 'Ainda não há requests correlacionadas a este sistema.' : telemetryDescription}
+          />
         )}
       </Panel>
       <Panel title='Endpoints mais lentos' description='Ordenados pela latência P95 nas últimas 24 horas'>
@@ -112,14 +130,20 @@ export function ApplicationDetailsPage() {
             caption='Endpoints mais lentos nas últimas 24 horas'
           />
         ) : (
-          <EmptyState title='Sem endpoints no período' description='Ainda não há requests correlacionadas a este sistema.' />
+          <EmptyState
+            title={hasHttpTelemetry ? 'Sem endpoints no período' : 'Sem telemetria HTTP'}
+            description={hasHttpTelemetry ? 'Ainda não há requests correlacionadas a este sistema.' : telemetryDescription}
+          />
         )}
       </Panel>
       <Panel title='Top erros' description='Ocorrências nas últimas 24 horas'>
         {app.top_errors.length ? (
           <ApplicationErrorsTable errors={app.top_errors} />
         ) : (
-          <EmptyState title='Nenhum erro no período' description='Não foram observadas respostas 4xx ou 5xx.' />
+          <EmptyState
+            title={hasHttpTelemetry ? 'Nenhum erro no período' : 'Sem telemetria HTTP'}
+            description={hasHttpTelemetry ? 'Não foram observadas respostas 4xx ou 5xx.' : telemetryDescription}
+          />
         )}
       </Panel>
       <p className={styles.errorRate}>

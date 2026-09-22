@@ -10,10 +10,13 @@ import {
 import {
   formatBytes,
   formatOptionalDate,
+  formatRelativeDate,
 } from '../../helpers/application-format';
 import type { Application } from '../../models/application.model';
 import { ApplicationStatus } from '../ApplicationStatus/ApplicationStatus';
 import styles from './ApplicationTable.module.css';
+
+const telemetryTitle = 'Telemetria HTTP indisponível';
 
 const columns: TableColumn<Application>[] = [
   {
@@ -50,7 +53,11 @@ const columns: TableColumn<Application>[] = [
     key: 'requests',
     label: 'Requests hoje',
     numeric: true,
-    render: (app) => formatNumber(app.requests_today),
+    render: (app) => (
+      <span title={app.request_telemetry_status === 'active' ? undefined : telemetryTitle}>
+        {formatNumber(app.requests_today)}
+      </span>
+    ),
   },
   {
     key: 'p95',
@@ -58,7 +65,9 @@ const columns: TableColumn<Application>[] = [
     numeric: true,
     render: (app) => (
       <span className={app.status === 'degraded' ? styles.warning : undefined}>
-        {formatMs(app.p95_ms)}
+        <span title={app.request_telemetry_status === 'active' ? undefined : telemetryTitle}>
+          {formatMs(app.p95_ms)}
+        </span>
       </span>
     ),
   },
@@ -66,12 +75,35 @@ const columns: TableColumn<Application>[] = [
     key: 'errors',
     label: 'Erros',
     numeric: true,
-    render: (app) => formatPercent(app.error_rate_percent),
+    render: (app) => (
+      <span title={app.request_telemetry_status === 'active' ? undefined : telemetryTitle}>
+        {formatPercent(app.error_rate_percent)}
+      </span>
+    ),
+  },
+  {
+    key: 'restarts',
+    label: 'Restarts',
+    numeric: true,
+    render: (app) => formatNumber(app.restart_count),
   },
   {
     key: 'last',
     label: 'Último acesso',
-    render: (app) => formatOptionalDate(app.last_access_at),
+    render: (app) => (
+      <time
+        dateTime={app.last_access_at ?? undefined}
+        title={
+          app.last_access_at
+            ? formatOptionalDate(app.last_access_at)
+            : app.request_telemetry_status === 'active'
+              ? undefined
+              : telemetryTitle
+        }
+      >
+        {formatRelativeDate(app.last_access_at)}
+      </time>
+    ),
   },
 ];
 export function ApplicationTable({

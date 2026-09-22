@@ -151,7 +151,7 @@ export function DashboardPage() {
           </Link>
         }
       >
-        {requestsOverview?.availability.state === 'available' ? (
+        {requestsOverview?.telemetry_status === 'active' ? (
           <dl className={styles.requestStats}>
             <div>
               <dt>Requests hoje</dt>
@@ -159,7 +159,11 @@ export function DashboardPage() {
             </div>
             <div>
               <dt>Latência P95</dt>
-              <dd>{requestsOverview.latency.p95_ms} ms</dd>
+              <dd>
+                {requestsOverview.latency.p95_ms === null
+                  ? '—'
+                  : `${formatNumber(requestsOverview.latency.p95_ms)} ms`}
+              </dd>
             </div>
             <div>
               <dt>Taxa de erros</dt>

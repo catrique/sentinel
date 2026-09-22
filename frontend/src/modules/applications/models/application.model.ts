@@ -5,6 +5,11 @@ export type ApplicationStatus =
   | 'not_monitored'
   | 'unavailable';
 export type TrafficStatus = 'active' | 'idle' | 'unavailable';
+export type RequestTelemetryStatus =
+  | 'active'
+  | 'disabled'
+  | 'unavailable'
+  | 'not_configured';
 export type ProcessStatus =
   | 'online'
   | 'offline'
@@ -18,19 +23,21 @@ export interface Application {
   status: ApplicationStatus;
   runtime_status: ApplicationStatus;
   traffic_status: TrafficStatus;
-  cpu_percent: number;
-  memory_bytes: number;
-  requests_today: number;
-  requests_last_hour: number;
-  average_ms: number;
-  p90_ms: number;
-  p95_ms: number;
-  p99_ms: number;
-  '4xx': number;
-  '5xx': number;
-  error_rate_percent: number;
+  request_telemetry_status: RequestTelemetryStatus;
+  cpu_percent: number | null;
+  memory_bytes: number | null;
+  requests_today: number | null;
+  requests_last_hour: number | null;
+  average_ms: number | null;
+  p90_ms: number | null;
+  p95_ms: number | null;
+  p99_ms: number | null;
+  '4xx': number | null;
+  '5xx': number | null;
+  error_rate_percent: number | null;
+  restart_count: number;
   last_access_at: string | null;
-  last_restart_at: string | null;
+  last_start_at: string | null;
   last_publication_at: string | null;
 }
 
@@ -38,11 +45,11 @@ export interface ApplicationProcess {
   name: string;
   pid: number | null;
   status: ProcessStatus;
-  cpu_percent: number;
-  memory_bytes: number;
+  cpu_percent: number | null;
+  memory_bytes: number | null;
   uptime_seconds: number | null;
   restart_count: number;
-  last_restart_at: string | null;
+  last_start_at: string | null;
 }
 
 export interface Endpoint {
@@ -73,15 +80,15 @@ export interface ApplicationDetail extends Application {
   uptime_seconds: number | null;
   restart_count: number;
   latency: {
-    average_ms: number;
-    p90_ms: number;
-    p95_ms: number;
-    p99_ms: number;
+    average_ms: number | null;
+    p90_ms: number | null;
+    p95_ms: number | null;
+    p99_ms: number | null;
   };
   errors: {
-    '4xx': number;
-    '5xx': number;
-    error_rate_percent: number;
+    '4xx': number | null;
+    '5xx': number | null;
+    error_rate_percent: number | null;
   };
   endpoints: Endpoint[];
   slowest_endpoints: Endpoint[];

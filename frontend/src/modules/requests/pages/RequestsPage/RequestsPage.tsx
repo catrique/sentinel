@@ -68,7 +68,7 @@ export function RequestsPage() {
     );
   }
 
-  if (overview.availability.state !== 'available') {
+  if (overview.telemetry_status !== 'active') {
     return (
       <PageContainer
         title='Requisições'
@@ -106,19 +106,22 @@ export function RequestsPage() {
     { label: 'Último segundo', value: formatNumber(overview.requests.last_second), description: 'Janela móvel de um segundo' },
     { label: 'IPs únicos', value: formatNumber(overview.unique_ips), description: 'Origens distintas hoje' },
   ];
-  const latencyMetrics = [
+  const latencyMetrics = ([
     ['Média', overview.latency.average_ms],
     ['P50', overview.latency.p50_ms],
     ['P90', overview.latency.p90_ms],
     ['P95', overview.latency.p95_ms],
     ['P99', overview.latency.p99_ms],
     ['Máxima', overview.latency.max_ms],
-  ].map(([label, value]) => ({
+  ] as const).map(([label, value]) => ({
     label: String(label),
-    value: new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 }).format(
-      Number(value),
-    ),
-    unit: 'ms',
+    value:
+      value === null
+        ? '—'
+        : new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 }).format(
+            value,
+          ),
+    unit: value === null ? undefined : 'ms',
     description: 'Request time do Nginx',
   }));
 

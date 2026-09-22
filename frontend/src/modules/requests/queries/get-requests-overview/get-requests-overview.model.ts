@@ -2,20 +2,20 @@ import type { RequestCollectionMetadata } from '../../models/request-collection.
 
 export interface RequestsOverview extends RequestCollectionMetadata {
   requests: {
-    today: number;
-    last_hour: number;
-    last_minute: number;
-    last_second: number;
+    today: number | null;
+    last_hour: number | null;
+    last_minute: number | null;
+    last_second: number | null;
   };
-  unique_ips: number;
-  error_rate_percent: number;
+  unique_ips: number | null;
+  error_rate_percent: number | null;
   latency: {
-    average_ms: number;
-    p50_ms: number;
-    p90_ms: number;
-    p95_ms: number;
-    p99_ms: number;
-    max_ms: number;
+    average_ms: number | null;
+    p50_ms: number | null;
+    p90_ms: number | null;
+    p95_ms: number | null;
+    p99_ms: number | null;
+    max_ms: number | null;
   };
   status_groups: Record<'2xx' | '3xx' | '4xx' | '5xx', number>;
   status_codes: Record<string, number>;
