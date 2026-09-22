@@ -1,7 +1,10 @@
 from datetime import datetime, timezone
+import math
 from typing import Mapping
 
 from app.modules.database.entities.mysql_sample import MysqlRawSample
+from app.modules.database.services.mysql_diagnostics import MysqlDiagnostics
+from app.modules.database.services.mysql_values import optional_integer, optional_text
 from app.modules.database.queries.database_schema import (
     DatabaseOverviewResponse,
     DatabaseTimeseriesPoint,
@@ -26,6 +29,9 @@ RATE_COUNTERS = (
 
 
 class MysqlMetricsCollector:
+    def __init__(self) -> None:
+        self._diagnostics = MysqlDiagnostics()
+
     def build_overview(
         self,
         raw: MysqlRawSample,
@@ -46,22 +52,32 @@ class MysqlMetricsCollector:
         }
         queries_per_second = (
             rates['Questions']
-            if raw.status.get('Questions') is not None
+            if counters['Questions'] is not None
             else rates['Queries']
         )
         current = self._optional_integer(raw.status.get('Threads_connected'))
         running = self._optional_integer(raw.status.get('Threads_running'))
         maximum = self._optional_integer(raw.variables.get('max_connections'))
+        version = optional_text(raw.variables.get('version')) or None
+        basic_available = version is not None or maximum is not None or any(
+            self._optional_integer(value) is not None for value in raw.status.values()
+        )
+        try:
+            buffer_pool = self._buffer_pool(raw)
+            self._diagnostics.succeeded('innodb')
+        except Exception as error:
+            self._diagnostics.failed('innodb', error)
+            buffer_pool = MysqlBufferPoolMetrics()
         overview = DatabaseOverviewResponse(
-            status='online',
+            status='online' if basic_available else 'unavailable',
             message=(
                 'Monitoramento MySQL operando.'
-                if raw.status and raw.variables
-                else 'Conexão MySQL ativa; métricas globais parcialmente indisponíveis.'
+                if basic_available
+                else 'Não foi possível coletar as métricas MySQL.'
             ),
             sampled_at=sampled_at,
             server=MysqlServerMetrics(
-                version=raw.variables.get('version'),
+                version=version,
                 uptime_seconds=self._optional_integer(raw.status.get('Uptime')),
             ),
             connections=MysqlConnectionMetrics(
@@ -83,7 +99,7 @@ class MysqlMetricsCollector:
                 received_bytes_per_second=rates['Bytes_received'],
                 sent_bytes_per_second=rates['Bytes_sent'],
             ),
-            buffer_pool=self._buffer_pool(raw),
+            buffer_pool=buffer_pool,
             process=process,
         )
         point = DatabaseTimeseriesPoint(
@@ -100,7 +116,7 @@ class MysqlMetricsCollector:
     def counter_rate(
         current: int | None, previous: int | None, elapsed_seconds: float | None
     ) -> float | None:
-        if current is None or previous is None or elapsed_seconds is None or elapsed_seconds <= 0:
+        if current is None or previous is None or elapsed_seconds is None or not math.isfinite(elapsed_seconds) or elapsed_seconds <= 0:
             return None
         if current < previous:
             return None
@@ -114,6 +130,8 @@ class MysqlMetricsCollector:
 
     def _buffer_pool(self, raw: MysqlRawSample) -> MysqlBufferPoolMetrics:
         page_size = self._optional_integer(raw.variables.get('innodb_page_size'))
+        if not page_size:
+            page_size = self._optional_integer(raw.status.get('Innodb_page_size'))
         total_pages = self._optional_integer(raw.status.get('Innodb_buffer_pool_pages_total'))
         data_pages = self._optional_integer(raw.status.get('Innodb_buffer_pool_pages_data'))
         dirty_pages = self._optional_integer(raw.status.get('Innodb_buffer_pool_pages_dirty'))
@@ -121,6 +139,10 @@ class MysqlMetricsCollector:
         total = total_pages * page_size if total_pages is not None and page_size else None
         free = free_pages * page_size if free_pages is not None and page_size else None
         used = total - free if total is not None and free is not None else None
+        if used is not None and used < 0:
+            self._diagnostics.failed('innodb.consistency', ValueError('Inconsistent buffer pool counters'))
+        else:
+            self._diagnostics.succeeded('innodb.consistency')
         return MysqlBufferPoolMetrics(
             total_bytes=total,
             data_bytes=data_pages * page_size if data_pages is not None and page_size else None,
@@ -128,16 +150,11 @@ class MysqlMetricsCollector:
             free_bytes=free,
             usage_percent=(
                 round(used / total * 100, 2)
-                if used is not None and total is not None and total > 0
+                if used is not None and used >= 0 and total is not None and total > 0
                 else None
             ),
         )
 
     @staticmethod
     def _optional_integer(value: object) -> int | None:
-        if value is None:
-            return None
-        try:
-            return max(0, int(value))
-        except (TypeError, ValueError, OverflowError):
-            return None
+        return optional_integer(value)

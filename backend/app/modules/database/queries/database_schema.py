@@ -45,8 +45,8 @@ class MysqlBufferPoolMetrics(BaseModel):
 class MysqlProcessMetrics(BaseModel):
     pid: int = Field(ge=1)
     name: str
-    cpu_percent: float = Field(ge=0)
-    memory_bytes: int = Field(ge=0)
+    cpu_percent: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    memory_bytes: int | None = Field(default=None, ge=0)
 
 
 class DatabaseOverviewResponse(BaseModel):
@@ -109,7 +109,7 @@ class DatabaseProcessItem(BaseModel):
     user: str
     database: str | None
     command: str
-    running_seconds: int = Field(ge=0)
+    running_seconds: int | None = Field(default=None, ge=0)
     state: str | None
     query_preview: str | None
 

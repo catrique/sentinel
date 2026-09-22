@@ -16,4 +16,4 @@ PyJWT==2.10.1
 argon2-cffi==25.1.0
 PyYAML==6.0.3
 psutil==7.2.2
-PyMySQL==1.1.2
+PyMySQL[rsa]==1.1.2

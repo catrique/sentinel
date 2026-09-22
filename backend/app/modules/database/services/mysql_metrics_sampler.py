@@ -15,11 +15,13 @@ from app.modules.database.queries.database_schema import (
     MysqlBufferPoolMetrics,
     MysqlConnectionMetrics,
     MysqlNetworkMetrics,
+    MysqlProcessMetrics,
     MysqlQueryMetrics,
     MysqlServerMetrics,
 )
 from app.modules.database.services.mysql_client import MysqlClient, MysqlClientError
 from app.modules.database.services.mysql_process_monitor import MysqlProcessMonitor
+from app.modules.database.services.mysql_diagnostics import MysqlDiagnostics
 
 logger = logging.getLogger(__name__)
 CATALOG_INTERVAL_SECONDS = 30.0
@@ -39,6 +41,7 @@ class MysqlMetricsSampler:
         self._client = client
         self._collector = collector
         self._process_monitor = process_monitor
+        self._diagnostics = MysqlDiagnostics()
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -86,12 +89,16 @@ class MysqlMetricsSampler:
             or now - self._last_catalog_time >= CATALOG_INTERVAL_SECONDS
         )
         try:
+            process = self._process_monitor.collect()
+            self._diagnostics.succeeded('process.metrics')
+        except Exception as error:
+            self._diagnostics.failed('process.metrics', error)
+            process = None
+        operation = 'client.collect'
+        try:
             raw = self._client.collect(include_catalog=include_catalog)
-            try:
-                process = self._process_monitor.collect()
-            except Exception:
-                logger.warning('Métricas do processo MySQL indisponíveis nesta amostra.')
-                process = None
+            self._diagnostics.succeeded(operation)
+            operation = 'collector.overview'
             elapsed = (
                 now - self._previous_sample_time
                 if self._previous_sample_time is not None
@@ -104,14 +111,21 @@ class MysqlMetricsSampler:
                 process=process,
             )
         except MysqlClientError as error:
-            self._record_failure(error.status, error.safe_message)
+            self._record_failure(error.status, error.safe_message, process)
             return
-        except Exception:
-            logger.warning('Falha isolada ao coletar métricas MySQL.')
-            self._record_failure('unavailable', 'Falha interna ao coletar métricas MySQL.')
+        except Exception as error:
+            self._diagnostics.failed(operation, error)
+            self._record_failure('unavailable', 'Não foi possível coletar as métricas MySQL.', process)
             return
+        self._diagnostics.succeeded(operation)
+        if overview.status == 'unavailable':
+            self._diagnostics.failed('basic_metrics', ValueError('No valid basic metrics'))
+        else:
+            self._diagnostics.succeeded('basic_metrics')
 
         with self._lock:
+            if self._overview.status != overview.status:
+                logger.info('MySQL monitoring status=%s', overview.status)
             self._overview = overview
             self._history.append(point)
             self._previous_counters = counters
@@ -123,9 +137,12 @@ class MysqlMetricsSampler:
                 self._schemas = raw.schemas
                 self._tables = raw.tables
 
-    def _record_failure(self, status: str, message: str) -> None:
+    def _record_failure(self, status: str, message: str, process: MysqlProcessMetrics | None = None) -> None:
         with self._lock:
+            if self._overview.status != status:
+                logger.info('MySQL monitoring status=%s', status)
             self._overview = self._empty_overview(status, message)
+            self._overview.process = process
             self._schemas = self._tables = self._processes = None
             self._processes_message = message
             self._last_catalog_time = None
@@ -177,7 +194,12 @@ class MysqlMetricsSampler:
 
     def _run(self) -> None:
         while not self._stop_event.is_set():
-            self.sample_once()
+            try:
+                self.sample_once()
+                self._diagnostics.succeeded('sampler')
+            except Exception as error:
+                self._diagnostics.failed('sampler', error)
+                self._record_failure('unavailable', 'Não foi possível coletar as métricas MySQL.')
             if self._stop_event.wait(self._interval_seconds):
                 return
 

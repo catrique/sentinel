@@ -8,7 +8,7 @@ const columns: TableColumn<DatabaseProcessItem>[] = [
   { key: 'user', label: 'Usuário', render: (row) => row.user },
   { key: 'database', label: 'Banco', render: (row) => row.database ?? '—' },
   { key: 'command', label: 'Comando', render: (row) => row.command },
-  { key: 'time', label: 'Tempo', numeric: true, render: (row) => `${row.running_seconds}s` },
+  { key: 'time', label: 'Tempo', numeric: true, render: (row) => row.running_seconds === null ? '—' : `${row.running_seconds}s` },
   { key: 'state', label: 'Estado', render: (row) => row.state ?? '—' },
   { key: 'query', label: 'Query preview', render: (row) => <code className={styles.preview}>{row.query_preview ?? '—'}</code> },
 ];

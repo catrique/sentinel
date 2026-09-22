@@ -43,6 +43,13 @@ export function DatabasePage() {
   }
 
   const status = statusPresentation[overview.status];
+  const instanceDescription = overview.status === 'online'
+    ? `Versão ${overview.server.version ?? '—'} · Uptime ${formatUptime(overview.server.uptime_seconds)}`
+    : overview.status === 'offline'
+      ? 'Não foi possível conectar ao servidor.'
+      : overview.status === 'unavailable'
+        ? 'Não foi possível coletar as métricas.'
+        : overview.message;
   const queryPoints = (timeseries?.items ?? []).flatMap((point) => point.queries_per_second === null ? [] : [{
     label: chartTime.format(new Date(point.timestamp)),
     value: point.queries_per_second,
@@ -59,7 +66,7 @@ export function DatabasePage() {
         <span className={styles.icon}><Database size={21} aria-hidden='true' /></span>
         <div>
           <h2>MySQL</h2>
-          <p>{overview.server.version ?? overview.message} · uptime {formatUptime(overview.server.uptime_seconds)}</p>
+          <p>{instanceDescription}</p>
         </div>
         <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
       </div>
@@ -71,7 +78,7 @@ export function DatabasePage() {
           <MetricGrid metrics={[
             { label: 'Queries/s', value: formatRate(overview.queries.per_second), description: 'Taxa desde a amostra anterior' },
             { label: 'Conexões', value: overview.connections.current === null ? '—' : formatNumber(overview.connections.current), unit: overview.connections.max === null ? undefined : `/ ${formatNumber(overview.connections.max)}`, description: overview.connections.usage_percent === null ? 'Capacidade indisponível' : `${overview.connections.usage_percent}% da capacidade`, progress: overview.connections.usage_percent ?? undefined },
-            { label: 'CPU', value: overview.process ? formatRate(overview.process.cpu_percent) : '—', unit: overview.process ? '%' : undefined, description: overview.process ? `${overview.process.name} · PID ${overview.process.pid}` : 'Processo não identificado' },
+            { label: 'CPU', value: formatRate(overview.process?.cpu_percent ?? null), unit: overview.process?.cpu_percent != null ? '%' : undefined, description: overview.process ? `${overview.process.name} · PID ${overview.process.pid}` : 'Processo não identificado' },
             { label: 'RAM', value: overview.process ? formatBytes(overview.process.memory_bytes) : '—', description: 'Memória residente do processo' },
             { label: 'Slow Queries', value: overview.queries.slow_queries_total === null ? '—' : formatNumber(overview.queries.slow_queries_total), description: 'Contador global acumulado', tone: overview.queries.slow_queries_total === null ? undefined : overview.queries.slow_queries_total > 0 ? 'warning' : 'success' },
           ]} />

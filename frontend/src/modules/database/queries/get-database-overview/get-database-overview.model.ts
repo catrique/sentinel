@@ -34,7 +34,7 @@ export interface DatabaseOverview {
   process: {
     pid: number;
     name: string;
-    cpu_percent: number;
-    memory_bytes: number;
+    cpu_percent: number | null;
+    memory_bytes: number | null;
   } | null;
 }

@@ -6,6 +6,8 @@ from pymysql.cursors import DictCursor
 
 from app.core.config import Settings
 from app.modules.database.entities.mysql_sample import MysqlRawSample
+from app.modules.database.services.mysql_diagnostics import MysqlDiagnostics
+from app.modules.database.services.mysql_values import normalized_row, optional_integer, optional_text
 
 STATUS_NAMES = (
     'Uptime',
@@ -25,6 +27,7 @@ STATUS_NAMES = (
     'Innodb_buffer_pool_pages_data',
     'Innodb_buffer_pool_pages_dirty',
     'Innodb_buffer_pool_pages_free',
+    'Innodb_page_size',
 )
 VARIABLE_NAMES = ('version', 'max_connections', 'innodb_page_size')
 INTERNAL_SCHEMAS = ('information_schema', 'performance_schema', 'mysql', 'sys')
@@ -43,7 +46,7 @@ SQL_PRIVATE_TOKENS = re.compile(
     re.DOTALL,
 )
 HEX_LITERAL = re.compile(r'\b0x[0-9a-f]+\b', re.IGNORECASE)
-CONNECTION_ERROR_CODES = {1927, 2002, 2003, 2006, 2013, 2055, 4031}
+CONNECTION_ERROR_CODES = {1040, 1927, 2002, 2003, 2006, 2013, 2055, 4031}
 
 
 class MysqlClientError(Exception):
@@ -60,6 +63,7 @@ class MysqlClient:
         self._user = settings.mysql_user
         self._password = settings.mysql_password.get_secret_value()
         self._connect_timeout = settings.mysql_connect_timeout
+        self._diagnostics = MysqlDiagnostics()
 
     def collect(self, *, include_catalog: bool) -> MysqlRawSample:
         try:
@@ -75,35 +79,38 @@ class MysqlClient:
                 charset='utf8mb4',
                 cursorclass=DictCursor,
             )
-        except pymysql.err.OperationalError as error:
-            code = error.args[0] if error.args else None
+        except Exception as error:
+            self._diagnostics.failed('connection', error)
+            code = error.args[0] if error.args and type(error.args[0]) is int else None
             if code in {1044, 1045, 1698}:
                 raise MysqlClientError(
                     'unavailable',
                     'Autenticação ou permissão do monitor MySQL recusada.',
                 ) from None
-            raise MysqlClientError(
-                'offline', 'Não foi possível conectar ao servidor MySQL.'
-            ) from None
-        except (OSError, pymysql.MySQLError):
-            raise MysqlClientError(
-                'offline', 'Não foi possível conectar ao servidor MySQL.'
-            ) from None
+            if isinstance(error, (OSError, pymysql.err.InterfaceError)) or code in CONNECTION_ERROR_CODES:
+                raise MysqlClientError(
+                    'offline', 'Não foi possível conectar ao servidor MySQL.'
+                ) from None
+            raise MysqlClientError('unavailable', 'Não foi possível coletar as métricas MySQL.') from None
+        self._diagnostics.succeeded('connection')
 
         try:
             with connection:
                 with connection.cursor() as cursor:
+                    self._diagnostics.succeeded('cursor')
                     status = self._name_value_rows(
                         cursor,
                         'SHOW GLOBAL STATUS WHERE Variable_name IN '
                         f"({','.join(['%s'] * len(STATUS_NAMES))})",
                         STATUS_NAMES,
+                        operation='global_status',
                     )
                     variables = self._name_value_rows(
                         cursor,
                         'SHOW GLOBAL VARIABLES WHERE Variable_name IN '
                         f"({','.join(['%s'] * len(VARIABLE_NAMES))})",
                         VARIABLE_NAMES,
+                        operation='global_variables',
                     )
                     processes, processes_message = self._processes(cursor)
                     schemas = self._schemas(cursor) if include_catalog else None
@@ -118,32 +125,52 @@ class MysqlClient:
                     )
         except MysqlClientError:
             raise
-        except (OSError, pymysql.MySQLError) as error:
+        except Exception as error:
+            self._diagnostics.failed('cursor', error)
             self._raise_if_disconnected(error)
             raise MysqlClientError(
                 'unavailable', 'Não foi possível iniciar a coleta MySQL.'
             ) from None
 
-    def _name_value_rows(self, cursor, sql: str, names: tuple[str, ...]) -> dict[str, str]:
-        rows = self._fetch_rows(cursor, sql, names)
-        return {
-            str(row['Variable_name']): str(row['Value'])
-            for row in rows or ()
-        }
+    def _name_value_rows(self, cursor, sql: str, names: tuple[str, ...], *, operation: str) -> dict[str, str | None]:
+        rows = self._fetch_rows(cursor, sql, names, operation=operation)
+        canonical = {name.casefold(): name for name in names}
+        result = {}
+        for row in rows or ():
+            name = optional_text(row.get('variable_name'))
+            if name is not None and name.casefold() in canonical:
+                result[canonical[name.casefold()]] = optional_text(row.get('value'))
+        if rows and not result:
+            self._diagnostics.failed(operation + '.columns', KeyError('Variable_name'))
+        elif result:
+            self._diagnostics.succeeded(operation + '.columns')
+        return result
 
     @staticmethod
     def _raise_if_disconnected(error: Exception) -> None:
-        code = error.args[0] if error.args else None
+        code = error.args[0] if error.args and type(error.args[0]) is int else None
         if isinstance(error, (OSError, pymysql.err.InterfaceError)) or code in CONNECTION_ERROR_CODES:
             raise MysqlClientError(
                 'offline', 'A conexão com o servidor MySQL foi interrompida.'
             ) from None
 
-    def _fetch_rows(self, cursor, sql: str, parameters: tuple = ()) -> tuple[dict, ...] | None:
+    def _fetch_rows(self, cursor, sql: str, parameters: tuple = (), *, operation: str) -> tuple[dict, ...] | None:
         try:
             cursor.execute(sql, parameters)
-            return tuple(cursor.fetchall())
-        except (OSError, pymysql.MySQLError) as error:
+            rows = []
+            malformed = False
+            for row in cursor.fetchall():
+                try:
+                    rows.append(normalized_row(row, cursor.description))
+                except (TypeError, ValueError) as error:
+                    malformed = True
+                    self._diagnostics.failed(operation + '.rows', error)
+            if not malformed:
+                self._diagnostics.succeeded(operation + '.rows')
+            self._diagnostics.succeeded(operation)
+            return tuple(rows) if rows or not malformed else None
+        except Exception as error:
+            self._diagnostics.failed(operation, error)
             self._raise_if_disconnected(error)
             # Permission/unsupported-query errors affect only this section.
             # Never expose the driver's message, SQL, or connection credentials.
@@ -163,6 +190,7 @@ class MysqlClient:
             ORDER BY size_bytes DESC
             """,
             INTERNAL_SCHEMAS,
+            operation='catalog.schemas',
         )
         return self.filter_internal_schemas(rows) if rows is not None else None
 
@@ -180,17 +208,18 @@ class MysqlClient:
             ORDER BY total_bytes DESC
             """,
             INTERNAL_SCHEMAS,
+            operation='catalog.tables',
         )
         return tuple(self._normalize_table(row) for row in rows) if rows is not None else None
 
     def _processes(self, cursor) -> tuple[tuple[dict, ...] | None, str]:
-        rows = self._fetch_rows(cursor, 'SHOW FULL PROCESSLIST')
+        rows = self._fetch_rows(cursor, 'SHOW FULL PROCESSLIST', operation='processlist')
         if rows is None:
             return None, 'Processos indisponíveis por permissão ou suporte do servidor.'
         items = []
         for row in rows:
-            command = str(row.get('Command') or '')
-            query = row.get('Info')
+            command = optional_text(row.get('command')) or ''
+            query = optional_text(row.get('info'))
             if command.casefold() == 'sleep' or (
                 isinstance(query, str)
                 and query.strip().upper().startswith('SHOW FULL PROCESSLIST')
@@ -198,12 +227,12 @@ class MysqlClient:
                 continue
             items.append(
                 {
-                    'id': self._integer(row.get('Id')),
-                    'user': str(row.get('User') or ''),
+                    'id': self._integer(row.get('id')),
+                    'user': optional_text(row.get('user')) or '',
                     'database': self._optional_text(row.get('db')),
                     'command': command,
-                    'running_seconds': self._integer(row.get('Time')),
-                    'state': self._optional_text(row.get('State')),
+                    'running_seconds': self._optional_integer(row.get('time')),
+                    'state': self._optional_text(row.get('state')),
                     'query_preview': self.sanitize_query(query),
                 }
             )
@@ -259,11 +288,8 @@ class MysqlClient:
 
     @staticmethod
     def _optional_integer(value: Any) -> int | None:
-        try:
-            return max(0, int(value))
-        except (TypeError, ValueError, OverflowError):
-            return None
+        return optional_integer(value)
 
     @staticmethod
     def _optional_text(value: Any) -> str | None:
-        return str(value) if value is not None else None
+        return optional_text(value)

@@ -5,7 +5,7 @@ export interface DatabaseProcessItem {
   user: string;
   database: string | null;
   command: string;
-  running_seconds: number;
+  running_seconds: number | null;
   state: string | null;
   query_preview: string | null;
 }

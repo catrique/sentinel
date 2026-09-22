@@ -44,6 +44,22 @@ desativado. A senha é tratada como `SecretStr`; erros de conexão e de consulta
 retornam mensagens fixas, sem SQL, mensagens brutas do driver ou credenciais.
 O coletor não registra senhas nem as inclui na API.
 
+Instale as dependências no mesmo ambiente Python usado pelo processo do backend:
+
+```sh
+cd backend
+python -m pip install -r requirements.txt
+```
+
+O requisito é `PyMySQL[rsa]==1.1.2`. O extra `rsa` instala `cryptography`,
+necessário para autenticação `sha256_password`/`caching_sha2_password` quando
+há troca RSA. Sem ele, o próprio `pymysql.connect()` pode lançar `RuntimeError`
+antes de executar qualquer consulta. Essa falha foi reproduzida durante o
+diagnóstico real; a dependência ausente não tem relação com o privilégio
+`PROCESS`. Não é preciso trocar o plugin de autenticação nem ampliar grants.
+Consulte a [instalação oficial do PyMySQL](https://pymysql.readthedocs.io/en/latest/user/installation.html).
+Após atualizar as dependências, reinicie o backend para carregar a biblioteca.
+
 ## Métricas disponíveis
 
 Com esse usuário, quando suportadas pela versão do servidor:
@@ -76,9 +92,29 @@ ocultado. A preview tem no máximo 240 caracteres. O módulo não oferece comand
 As taxas usam deltas entre amostras. A primeira amostra, um contador ausente ou
 um contador que diminuiu produz `null`, nunca um zero simulado. `Questions` é
 preferido para queries/s, com fallback para `Queries` se estiver ausente.
-Contadores InnoDB ausentes também permanecem `null`. CPU/RAM independem dos
-privilégios SQL; processo ausente ou inacessível resulta em `process: null`,
-preservando `online` quando a conexão SQL funciona.
+Contadores InnoDB ausentes também permanecem `null`. O tamanho da página pode
+vir de `innodb_page_size` nas variáveis ou `Innodb_page_size` no status. Uma
+inconsistência transitória entre páginas livres e totais deixa o percentual
+indisponível, preservando as demais métricas.
+
+O cliente usa `DictCursor` e normaliza nomes de colunas e contadores sem
+distinção de maiúsculas/minúsculas. Linhas em tuplas, se recebidas, são mapeadas
+pela descrição do cursor. Valores `NULL`, vazios, `ON`/`OFF`, negativos,
+fracionários e não finitos não viram contadores: retornam `null`. Strings
+numéricas, inteiros, bytes e valores `Decimal` inteiros são aceitos.
+
+CPU/RAM são coletadas mesmo quando a conexão SQL falha. O processo é procurado
+por nome e, como fallback, pelo basename do executável, respeitando os nomes
+configurados (case-insensitive, sem sufixo `.exe`). Não são lidos cmdline ou env,
+nem expostos paths completos. Havendo vários candidatos, a preferência é por
+um candidato cujo pai não seja outro candidato; depois, pelo mais antigo e
+menor PID. Essa seleção é mantida até o processo sair, sem somar instâncias.
+
+PID/nome identificados são preservados se CPU ou memória forem inacessíveis;
+somente esses campos viram `null`. A primeira leitura de CPU serve de priming
+e retorna `null`; a próxima coleta periódica usa o delta do psutil, sem sleep
+na request. A RAM usa RSS em bytes. Sem processo identificável, `process` é
+`null`, sem prejudicar as métricas SQL.
 
 ## Catálogo e falhas parciais
 
@@ -96,9 +132,9 @@ continuam retornando respostas controladas, com HTTP 200 para clientes autentica
 
 | Estado | Significado |
 | --- | --- |
-| Database `online` | Conexão ativa, mesmo com seções indisponíveis |
+| Database `online` | Conexão ativa e ao menos uma métrica básica válida, mesmo com seções opcionais indisponíveis |
 | Database `offline` | Falha ao conectar ou perda real da conexão durante a coleta |
-| Database `unavailable` | Autenticação recusada, primeira amostra pendente ou falha interna de coleta |
+| Database `unavailable` | Autenticação recusada, dependência ausente, primeira amostra pendente ou nenhuma métrica básica válida |
 | Database `disabled` | `SENTINEL_MYSQL_ENABLED=false` |
 | Seção `available` | Consulta acessível; o catálogo representa somente objetos visíveis |
 | Seção `unavailable` | Consulta recusada/não suportada, coleta indisponível ou catálogo sem objetos visíveis |
@@ -113,10 +149,62 @@ preservados, e pontos `null` não são convertidos em zero nos gráficos.
 
 O sampler coleta a cada 5 segundos por padrão e atualiza o catálogo a cada
 30 segundos. Uma atualização de catálogo recusada ou vazia invalida os dados
-anteriores daquela seção. Uma falha de conexão limpa as seções atuais e a base
+anteriores daquela seção. Uma falha de conexão limpa as seções SQL atuais e a base
 de cálculo de taxas; o histórico já coletado permanece em memória (60 amostras).
 Exemplo: status global e processos acessíveis com catálogo recusado resultam em
 overview/timeseries `online`, processos `available` e schemas/tables `unavailable`.
+
+## Diagnóstico manual
+
+No servidor do backend, conecte sem colocar a senha na linha de comando:
+
+```sh
+mysql -h 127.0.0.1 -P 3306 -u sentinel_monitor -p
+```
+
+No prompt MySQL/MariaDB, execute apenas leituras:
+
+```sql
+SHOW GLOBAL STATUS LIKE 'Uptime';
+SHOW GLOBAL STATUS LIKE 'Threads_connected';
+SHOW GLOBAL STATUS LIKE 'Queries';
+SHOW GLOBAL VARIABLES LIKE 'max_connections';
+SHOW GLOBAL VARIABLES LIKE 'version';
+SHOW GLOBAL STATUS LIKE 'Innodb_buffer_pool_pages%';
+SHOW GLOBAL VARIABLES LIKE 'innodb_page_size';
+SHOW PROCESSLIST;
+```
+
+Esses comandos não exigem um schema de negócio. `SHOW PROCESSLIST` manual pode
+conter SQL de aplicações: não publique sua saída sem remover dados sensíveis.
+
+Para o backend gerenciado por PM2:
+
+```sh
+pm2 logs sentinel-api
+```
+
+Os logs identificam `operation=connection`, `global_status`, `global_variables`,
+`processlist`, `catalog.schemas`, `catalog.tables`, `innodb`, `process.cpu`,
+`process.memory` ou `collector.overview`, com tipo de exceção e resumo técnico.
+Falhas de parsing podem acrescentar `.rows`/`.columns`. O resumo é construído
+a partir de códigos conhecidos, tipos de validação e função/linha; mensagens
+brutas, inputs do Pydantic, SQL, DSN, credenciais e traceback completo não são
+registrados. A mesma falha não é repetida a cada intervalo; mudanças e
+recuperações são registradas. Detalhes técnicos não vão para API/frontend.
+
+- `connection` + `RuntimeError` + `cryptography`: instalar as dependências acima
+  no ambiente efetivamente utilizado pelo PM2 e reiniciar o backend.
+- `connection` + código `1045`/`1698`: autenticação recusada; conferir manualmente
+  usuário, senha e correspondência do host da conta. Não é uma limitação de
+  leitura de métricas. A aplicação não modifica `.env` nem grants.
+- Código `2003`/timeout: servidor inacessível; status `offline`.
+- `catalog.*` + `1142`/`1227`: somente o catálogo fica indisponível.
+- `process.*` + `AccessDenied`: somente o dado do sistema operacional afetado
+  fica indisponível; não é necessário ampliar privilégios SQL.
+
+Depois de corrigida a causa, o sampler tenta novamente no próximo intervalo
+e retorna automaticamente a `online` quando consegue ler métricas básicas.
 
 ## Validação focada
 

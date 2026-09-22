@@ -2,6 +2,7 @@ import os
 import secrets
 import traceback
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
@@ -16,6 +17,8 @@ from app.modules.database.collectors.mysql_metrics_collector import MysqlMetrics
 from app.modules.database.services.mysql_client import MysqlClient, MysqlClientError
 from app.modules.database.services.dependencies import get_mysql_metrics_sampler
 from app.modules.database.services.mysql_metrics_sampler import MysqlMetricsSampler
+from app.modules.database.services.mysql_process_monitor import MysqlProcessMonitor
+from app.modules.database.services.mysql_values import optional_integer
 
 
 class OfflineClient:
@@ -74,7 +77,7 @@ class MysqlConnectionFixture:
         self.cursor.execute.side_effect = self.execute
         self.connection = MagicMock()
         self.connection.cursor.return_value = self.cursor
-        test.enterContext(patch(
+        self.connect = test.enterContext(patch(
             'app.modules.database.services.mysql_client.pymysql.connect',
             return_value=self.connection,
         ))
@@ -195,7 +198,7 @@ class MysqlMetricsSamplerTests(unittest.TestCase):
             fixture.results['variables'] = []
             sampler.sample_once()
         overview = sampler.get_overview()
-        self.assertEqual(overview.status, 'online')
+        self.assertEqual(overview.status, 'unavailable')
         for section in ('server', 'connections', 'queries', 'network', 'buffer_pool'):
             self.assertTrue(all(value is None for value in getattr(overview, section).model_dump().values()), section)
         self.assertIsNone(sampler.get_timeseries().items[-1].connections)
@@ -257,7 +260,7 @@ class MysqlMetricsSamplerTests(unittest.TestCase):
         process_monitor = MagicMock()
         process_monitor.collect.side_effect = psutil.AccessDenied()
         sampler = make_sampler(process_monitor=process_monitor)
-        with self.assertLogs('app.modules.database.services.mysql_metrics_sampler', level='WARNING'):
+        with self.assertLogs('app.modules.database', level='WARNING'):
             sampler.sample_once()
         self.assertEqual(sampler.get_overview().status, 'online')
         self.assertIsNone(sampler.get_overview().process)
@@ -277,6 +280,164 @@ class MysqlMetricsSamplerTests(unittest.TestCase):
             sampler.sample_once()
         self.assertEqual(sampler.get_overview().status, 'online')
         self.assertIsNone(sampler.get_overview().queries.per_second)
+
+
+class MysqlRealResponseTests(unittest.TestCase):
+    def test_dict_cursor_values_case_nulls_and_partial_processlist(self) -> None:
+        fixture = MysqlConnectionFixture(self)
+        cursor = pymysql.cursors.DictCursor(None)
+        cursor._fields = ['VARIABLE_NAME', 'value']
+        fixture.results['status'] = [cursor._conv_row(row) for row in (
+            ('UPTIME', '302123'), ('threads_CONNECTED', Decimal('12')),
+            ('Threads_running', ''), ('Aborted_connects', None),
+            ('Questions', 'OFF'), ('Queries', '1829382'), ('Slow_queries', '0'),
+            ('Innodb_buffer_pool_pages_total', '8'), ('Innodb_buffer_pool_pages_free', '9'),
+            ('Innodb_page_size', '16384'), ('Com_insert', 'ON'),
+        )]
+        fixture.results['variables'] = [cursor._conv_row(row) for row in (
+            ('VERSION', b'8.4-test'), ('MAX_CONNECTIONS', 100),
+        )]
+        fixture.results['processes'] = [{'ID': 5, 'COMMAND': 'Query', 'INFO': b'SELECT 42', 'TIME': None}]
+        sampler = make_sampler()
+        with patch('app.modules.database.services.mysql_metrics_sampler.time.monotonic', side_effect=[100, 105]), self.assertLogs('app.modules.database', level='WARNING') as logs:
+            sampler.sample_once()
+            sampler.sample_once()
+        overview = sampler.get_overview()
+        self.assertEqual(overview.status, 'online')
+        self.assertEqual(overview.server.uptime_seconds, 302123)
+        self.assertEqual(overview.connections.current, 12)
+        self.assertEqual(overview.connections.usage_percent, 12)
+        self.assertIsNone(overview.connections.running)
+        self.assertIsNone(overview.connections.aborted)
+        self.assertEqual(overview.queries.per_second, 0)  # Valid Queries fallback.
+        self.assertIsNone(overview.queries.inserts_per_second)
+        self.assertEqual(overview.queries.slow_queries_total, 0)
+        self.assertEqual(overview.buffer_pool.total_bytes, 131072)
+        self.assertIsNone(overview.buffer_pool.usage_percent)
+        self.assertEqual(len(logs.output), 1)  # Unchanged inconsistency does not spam.
+        process = sampler.get_processes().items[0]
+        self.assertEqual(process.id, 5)
+        self.assertEqual(process.query_preview, 'SELECT ?')
+        self.assertIsNone(process.running_seconds)
+        self.assertIsNotNone(overview.sampled_at.tzinfo)
+        self.assertIs(fixture.connect.call_args.kwargs['cursorclass'], pymysql.cursors.DictCursor)
+        self.assertTrue(fixture.connect.call_args.kwargs['autocommit'])
+        self.assertNotIn('database', fixture.connect.call_args.kwargs)
+        for invalid in (None, '', 'ON', 'OFF', '-1', '1.5', 'NaN', float('inf'), True):
+            with self.subTest(value=invalid):
+                self.assertIsNone(optional_integer(invalid))
+
+    def test_tuple_rows_use_description_and_malformed_rows_are_isolated(self) -> None:
+        fixture = MysqlConnectionFixture(self)
+        fixture.cursor.description = [('Variable_name',), ('Value',)]
+        fixture.results['status'] = [('Uptime', '123'), object(), ('Threads_connected', '2')]
+        fixture.results['schemas'] = TypeError('sensitive application SQL')
+        sampler = make_sampler()
+        with self.assertLogs('app.modules.database', level='WARNING') as logs:
+            sampler.sample_once()
+        self.assertEqual(sampler.get_overview().status, 'online')
+        self.assertEqual(sampler.get_overview().server.uptime_seconds, 123)
+        self.assertEqual(sampler.get_schemas().status, 'unavailable')
+        self.assertIn('global_status.rows', '\n'.join(logs.output))
+        self.assertIn('catalog.schemas', '\n'.join(logs.output))
+        self.assertNotIn('sensitive application SQL', '\n'.join(logs.output))
+
+    def test_missing_rsa_dependency_reports_connection_stage_safely_and_recovers(self) -> None:
+        from pymysql import _auth
+
+        fixture = MysqlConnectionFixture(self)
+        password = secrets.token_urlsafe(24)
+        try:
+            with patch.object(_auth, '_have_cryptography', False):
+                _auth.sha2_rsa_encrypt(password.encode(), b'salt', b'unused-key')
+        except RuntimeError as error:
+            missing_dependency = error
+        fixture.connect.side_effect = [missing_dependency, missing_dependency, fixture.connection]
+        process_monitor = MagicMock()
+        from app.modules.database.queries.database_schema import MysqlProcessMetrics
+        process_monitor.collect.return_value = MysqlProcessMetrics(pid=12, name='mysqld', memory_bytes=4096)
+        sampler = make_sampler(settings(mysql_enabled=True, mysql_password=password), process_monitor)
+        with self.assertLogs('app.modules.database', level='INFO') as logs:
+            sampler.sample_once()
+            self.assertEqual(sampler.get_overview().status, 'unavailable')
+            self.assertEqual(sampler.get_overview().process.memory_bytes, 4096)
+            sampler.sample_once()
+            sampler.sample_once()
+        self.assertEqual(sampler.get_overview().status, 'online')
+        output = '\n'.join(logs.output)
+        self.assertEqual(output.count('operation=connection failed'), 1)
+        self.assertIn('RuntimeError', output)
+        self.assertIn('cryptography', output)
+        self.assertIn('operation=connection recovered', output)
+        self.assertNotIn(password, output)
+        self.assertNotIn('cryptography', sampler.get_overview().model_dump_json())
+
+    def test_sampler_loop_survives_unexpected_error_without_logging_secrets(self) -> None:
+        sampler = make_sampler()
+        password = secrets.token_urlsafe(24)
+        error = TypeError(f'mysql://user:{password}@localhost Authorization: private-value')
+        with patch.object(sampler, 'sample_once', side_effect=[error, None]) as collect, patch.object(
+            sampler._stop_event, 'wait', side_effect=[False, True],
+        ), self.assertLogs('app.modules.database', level='INFO') as logs:
+            sampler._run()
+        self.assertEqual(collect.call_count, 2)
+        self.assertEqual(sampler.get_overview().status, 'unavailable')
+        output = '\n'.join(logs.output)
+        self.assertIn('operation=sampler', output)
+        self.assertIn('TypeError', output)
+        self.assertNotIn(password, output)
+        self.assertNotIn('Authorization', output)
+        self.assertNotIn('mysql://', output)
+
+
+class MysqlProcessMonitorTests(unittest.TestCase):
+    @staticmethod
+    def process(pid, name, parent=1, started=100):
+        process = MagicMock()
+        process.pid = pid
+        process.name.return_value = name
+        process.exe.return_value = '/usr/sbin/' + name
+        process.ppid.return_value = parent
+        process.create_time.return_value = started
+        process.is_running.return_value = True
+        process.cpu_percent.side_effect = [0.0, 24.5]
+        process.memory_info.return_value.rss = 4096
+        return process
+
+    def test_configured_names_first_cpu_and_partial_memory(self) -> None:
+        for name in ('mysqld', 'mariadbd', 'customdb'):
+            with self.subTest(name=name):
+                process = self.process(20, name.upper() + '.exe')
+                monitor = MysqlProcessMonitor([name])
+                with patch('app.modules.database.services.mysql_process_monitor.psutil.process_iter', return_value=[process]):
+                    first = monitor.collect()
+                    self.assertEqual(first.name, name)
+                    self.assertIsNone(first.cpu_percent)
+                    self.assertEqual(first.memory_bytes, 4096)
+                    process.memory_info.side_effect = psutil.AccessDenied(pid=20)
+                    with self.assertLogs('app.modules.database', level='WARNING'):
+                        second = monitor.collect()
+                self.assertEqual(second.pid, 20)
+                self.assertEqual(second.cpu_percent, 24.5)
+                self.assertIsNone(second.memory_bytes)
+                process.cmdline.assert_not_called()
+                process.environ.assert_not_called()
+
+    def test_executable_fallback_deterministic_parent_selection_and_exit(self) -> None:
+        parent = self.process(30, 'mysqld', started=200)
+        parent.name.side_effect = psutil.AccessDenied(pid=30)
+        child = self.process(10, 'mysqld', parent=30, started=201)
+        other = self.process(40, 'mariadbd', started=300)
+        monitor = MysqlProcessMonitor(['mysqld', 'mariadbd'])
+        with patch('app.modules.database.services.mysql_process_monitor.psutil.process_iter', side_effect=[
+            [other, child, parent], [other],
+        ]):
+            self.assertEqual(monitor.collect().pid, 30)
+            parent.is_running.return_value = False
+            replacement = monitor.collect()
+        self.assertEqual(replacement.pid, 40)
+        self.assertIsNone(replacement.cpu_percent)
+        self.assertEqual(replacement.name, 'mariadbd')
 
 
 class DatabaseEndpointsTests(unittest.TestCase):
@@ -336,9 +497,10 @@ class DatabaseEndpointsTests(unittest.TestCase):
             with self.subTest(result_type=type(result).__name__):
                 fixture.results['schemas'] = fixture.results['tables'] = result
                 sampler = make_sampler(configured)
-                with self.assertNoLogs('app.modules.database', level='WARNING'):
+                with self.assertLogs('app.modules.database', level='INFO') as logs:
                     sampler.sample_once()
                     sampler.sample_once()
+                self.assertNotIn(password, '\n'.join(logs.output))
                 self.application.dependency_overrides[get_mysql_metrics_sampler] = lambda: sampler
                 responses = {}
                 for path in ('overview', 'timeseries', 'schemas', 'tables', 'processes'):
@@ -371,8 +533,9 @@ class DatabaseEndpointsTests(unittest.TestCase):
         with patch(
             'app.modules.database.services.mysql_client.pymysql.connect',
             side_effect=pymysql.err.OperationalError(1045, password),
-        ), self.assertNoLogs('app.modules.database', level='WARNING'):
+        ), self.assertLogs('app.modules.database', level='WARNING') as logs:
             sampler.sample_once()
+        self.assertNotIn(password, '\n'.join(logs.output))
         for path in ('overview', 'timeseries', 'schemas', 'tables', 'processes'):
             response = self.client.get(f'/api/database/{path}', headers=self.headers)
             self.assertEqual(response.status_code, 200)
