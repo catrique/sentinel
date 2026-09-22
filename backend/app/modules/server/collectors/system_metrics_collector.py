@@ -14,9 +14,12 @@ from app.modules.server.queries.get_server_overview.get_server_overview_schema i
     CpuCoreMetrics,
     CpuMetrics,
     DiskMetrics,
+    DiskIODeviceMetrics,
+    DiskIOMetrics,
     LoadMetrics,
     MemoryMetrics,
     NetworkMetrics,
+    NetworkInterfaceMetrics,
     ServerOverviewResponse,
     SwapMetrics,
 )
@@ -26,6 +29,7 @@ from app.modules.server.queries.get_top_processes.get_top_processes_schema impor
 
 PROCESS_CPU_SAMPLE_SECONDS = 0.1
 PROCESS_ERRORS = (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess)
+INTERFACE_STATS_CACHE_SECONDS = 10.0
 
 
 class SystemMetricsCollector:
@@ -34,6 +38,8 @@ class SystemMetricsCollector:
         settings: Annotated[Settings, Depends(get_settings)],
     ) -> None:
         self.disk_path = settings.system_disk_path or self._default_disk_path()
+        self._interface_stats: dict[str, object] = {}
+        self._interface_stats_cached_at = 0.0
 
     def prime_cpu(self) -> None:
         """Initialize psutil's thread-local, non-blocking CPU counters."""
@@ -50,6 +56,11 @@ class SystemMetricsCollector:
         memory = psutil.virtual_memory()
         disk = psutil.disk_usage(str(self.disk_path))
         network = psutil.net_io_counters()
+        disk_io = self._disk_io_metrics(previous, sample_interval_seconds)
+        network_interfaces = self._network_interfaces(
+            previous.network_interfaces if previous else [],
+            sample_interval_seconds,
+        )
         core_percentages = psutil.cpu_percent(interval=None, percpu=True)
 
         return ServerOverviewResponse(
@@ -106,6 +117,8 @@ class SystemMetricsCollector:
                     sample_interval_seconds,
                 ),
             ),
+            disk_io=disk_io,
+            network_interfaces=network_interfaces,
         )
 
     def collect_top_processes(self, limit: int) -> list[ProcessMetrics]:
@@ -174,7 +187,172 @@ class SystemMetricsCollector:
     ) -> float | None:
         if previous is None or interval_seconds is None or interval_seconds <= 0:
             return None
-        return max(0.0, (current - previous) / interval_seconds)
+        if current < previous:
+            return None
+        return (current - previous) / interval_seconds
+
+    @classmethod
+    def _disk_io_metrics(
+        cls,
+        previous: ServerOverviewResponse | None,
+        interval_seconds: float | None,
+    ) -> DiskIOMetrics | None:
+        try:
+            aggregate = psutil.disk_io_counters()
+            per_disk = psutil.disk_io_counters(perdisk=True) or {}
+        except (OSError, RuntimeError):
+            return None
+        if aggregate is None:
+            return None
+
+        previous_aggregate = previous.disk_io if previous else None
+        previous_devices = {
+            device.name: device
+            for device in (previous_aggregate.devices if previous_aggregate else [])
+        }
+        devices = [
+            cls._disk_device_metrics(
+                name,
+                counters,
+                previous_devices.get(name),
+                interval_seconds,
+            )
+            for name, counters in sorted(per_disk.items())
+        ]
+        return DiskIOMetrics(
+            **cls._disk_counter_values(
+                aggregate,
+                previous_aggregate,
+                interval_seconds,
+            ),
+            devices=devices,
+        )
+
+    @classmethod
+    def _disk_device_metrics(
+        cls,
+        name: str,
+        counters: object,
+        previous: DiskIODeviceMetrics | None,
+        interval_seconds: float | None,
+    ) -> DiskIODeviceMetrics:
+        return DiskIODeviceMetrics(
+            name=name,
+            **cls._disk_counter_values(counters, previous, interval_seconds),
+        )
+
+    @classmethod
+    def _disk_counter_values(
+        cls,
+        counters: object,
+        previous: DiskIOMetrics | DiskIODeviceMetrics | None,
+        interval_seconds: float | None,
+    ) -> dict[str, int | float | None]:
+        read_bytes = max(0, int(getattr(counters, 'read_bytes', 0)))
+        write_bytes = max(0, int(getattr(counters, 'write_bytes', 0)))
+        read_count = max(0, int(getattr(counters, 'read_count', 0)))
+        write_count = max(0, int(getattr(counters, 'write_count', 0)))
+        return {
+            'read_bytes_total': read_bytes,
+            'write_bytes_total': write_bytes,
+            'read_count': read_count,
+            'write_count': write_count,
+            'read_time': cls._optional_non_negative(counters, 'read_time'),
+            'write_time': cls._optional_non_negative(counters, 'write_time'),
+            'read_bytes_per_second': cls._counter_rate(
+                read_bytes,
+                previous.read_bytes_total if previous else None,
+                interval_seconds,
+            ),
+            'write_bytes_per_second': cls._counter_rate(
+                write_bytes,
+                previous.write_bytes_total if previous else None,
+                interval_seconds,
+            ),
+            'reads_per_second': cls._counter_rate(
+                read_count,
+                previous.read_count if previous else None,
+                interval_seconds,
+            ),
+            'writes_per_second': cls._counter_rate(
+                write_count,
+                previous.write_count if previous else None,
+                interval_seconds,
+            ),
+        }
+
+    def _network_interfaces(
+        self,
+        previous: list[NetworkInterfaceMetrics],
+        interval_seconds: float | None,
+    ) -> list[NetworkInterfaceMetrics]:
+        try:
+            counters_by_name = psutil.net_io_counters(pernic=True) or {}
+        except (OSError, RuntimeError):
+            return []
+        stats_by_name = self._get_interface_stats()
+        previous_by_name = {interface.name: interface for interface in previous}
+        interfaces: list[NetworkInterfaceMetrics] = []
+        for name, counters in sorted(counters_by_name.items()):
+            prior = previous_by_name.get(name)
+            stats = stats_by_name.get(name)
+            interfaces.append(
+                NetworkInterfaceMetrics(
+                    name=name,
+                    is_loopback=self._is_loopback(name),
+                    bytes_sent=max(0, counters.bytes_sent),
+                    bytes_received=max(0, counters.bytes_recv),
+                    packets_sent=max(0, counters.packets_sent),
+                    packets_received=max(0, counters.packets_recv),
+                    errors_in=max(0, counters.errin),
+                    errors_out=max(0, counters.errout),
+                    drops_in=max(0, counters.dropin),
+                    drops_out=max(0, counters.dropout),
+                    upload_bytes_per_second=self._counter_rate(
+                        counters.bytes_sent,
+                        prior.bytes_sent if prior else None,
+                        interval_seconds,
+                    ),
+                    download_bytes_per_second=self._counter_rate(
+                        counters.bytes_recv,
+                        prior.bytes_received if prior else None,
+                        interval_seconds,
+                    ),
+                    is_up=getattr(stats, 'isup', None),
+                    speed_mbps=self._optional_non_negative(stats, 'speed'),
+                    mtu=self._optional_non_negative(stats, 'mtu'),
+                )
+            )
+        return interfaces
+
+    def _get_interface_stats(self) -> dict[str, object]:
+        now = time.monotonic()
+        if now - self._interface_stats_cached_at < INTERFACE_STATS_CACHE_SECONDS:
+            return self._interface_stats
+        try:
+            self._interface_stats = dict(psutil.net_if_stats())
+        except (AttributeError, OSError, RuntimeError):
+            # Counter data remains useful even when interface state is unavailable.
+            pass
+        self._interface_stats_cached_at = now
+        return self._interface_stats
+
+    @staticmethod
+    def _is_loopback(name: str) -> bool:
+        normalized = name.casefold()
+        return normalized in {'lo', 'lo0', 'loopback'} or 'loopback' in normalized
+
+    @staticmethod
+    def _counter_rate(
+        current: int,
+        previous: int | None,
+        interval_seconds: float | None,
+    ) -> float | None:
+        if previous is None or interval_seconds is None or interval_seconds <= 0:
+            return None
+        if current < previous:
+            return None
+        return (current - previous) / interval_seconds
 
     @staticmethod
     def _load_average() -> LoadMetrics | None:
@@ -198,9 +376,12 @@ class SystemMetricsCollector:
         except (OSError, RuntimeError):
             # Windows may have system performance counters disabled. Swap is
             # optional observability data and must not take down the overview.
-            return SwapMetrics(percent=0, total_bytes=0, used_bytes=0)
+            return SwapMetrics()
         return SwapMetrics(
             percent=cls._bounded_percent(swap.percent),
             total_bytes=swap.total,
             used_bytes=swap.used,
+            free_bytes=swap.free,
+            sin=swap.sin,
+            sout=swap.sout,
         )

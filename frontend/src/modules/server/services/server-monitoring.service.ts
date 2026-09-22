@@ -10,11 +10,16 @@ import {
 import { queriesHandler } from '../../../shared/networking/queries/queries-handler.service';
 import type { ServerOverview } from '../queries/get-server-overview/get-server-overview.model';
 import { GetServerOverviewQuery } from '../queries/get-server-overview/get-server-overview.query';
+import type { ServerFilesystem } from '../queries/get-filesystems/get-filesystems.model';
+import { GetFilesystemsQuery } from '../queries/get-filesystems/get-filesystems.query';
+import type { ServerNetworkInterface } from '../queries/get-network-interfaces/get-network-interfaces.model';
+import { GetNetworkInterfacesQuery } from '../queries/get-network-interfaces/get-network-interfaces.query';
 import type { ServerProcess } from '../queries/get-top-processes/get-top-processes.model';
 import { GetTopProcessesQuery } from '../queries/get-top-processes/get-top-processes.query';
 
 const OVERVIEW_INTERVAL_MS = 2_000;
 const PROCESSES_INTERVAL_MS = 5_000;
+const FILESYSTEMS_INTERVAL_MS = 30_000;
 
 export type PollingEvent<T> =
   | { kind: 'success'; data: T }
@@ -32,6 +37,22 @@ export class ServerMonitoringService {
     return this.poll(
       () => queriesHandler.handle(new GetTopProcessesQuery(limit)),
       PROCESSES_INTERVAL_MS,
+    );
+  }
+
+  watchFilesystems(): Observable<PollingEvent<ServerFilesystem[]>> {
+    return this.poll(
+      () => queriesHandler.handle(new GetFilesystemsQuery()),
+      FILESYSTEMS_INTERVAL_MS,
+    );
+  }
+
+  watchNetworkInterfaces(): Observable<
+    PollingEvent<ServerNetworkInterface[]>
+  > {
+    return this.poll(
+      () => queriesHandler.handle(new GetNetworkInterfacesQuery()),
+      OVERVIEW_INTERVAL_MS,
     );
   }
 

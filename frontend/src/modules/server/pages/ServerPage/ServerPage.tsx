@@ -3,18 +3,26 @@ import { LoadingState } from '../../../../shared/components/LoadingState/Loading
 import { PageContainer } from '../../../../shared/components/PageContainer/PageContainer';
 import { StatusBadge } from '../../../../shared/components/StatusBadge/StatusBadge';
 import { CpuCoreUsage } from '../../components/CpuCoreUsage/CpuCoreUsage';
+import { DiskIO } from '../../components/DiskIO/DiskIO';
+import { FilesystemList } from '../../components/FilesystemList/FilesystemList';
 import { LoadAverage } from '../../components/LoadAverage/LoadAverage';
+import { MemoryDetails } from '../../components/MemoryDetails/MemoryDetails';
 import { NetworkMetrics } from '../../components/NetworkMetrics/NetworkMetrics';
+import { NetworkInterfaceList } from '../../components/NetworkInterfaceList/NetworkInterfaceList';
 import { ProcessTable } from '../../components/ProcessTable/ProcessTable';
-import { ResourceUsage } from '../../components/ResourceUsage/ResourceUsage';
 import { ServerIdentity } from '../../components/ServerIdentity/ServerIdentity';
+import { SwapUsage } from '../../components/SwapUsage/SwapUsage';
+import { useFilesystems } from '../../hooks/use-filesystems';
+import { useNetworkInterfaces } from '../../hooks/use-network-interfaces';
 import { useServerOverview } from '../../hooks/use-server-overview';
 import { useTopProcesses } from '../../hooks/use-top-processes';
 import styles from './ServerPage.module.css';
 
 export function ServerPage() {
-  const { overview, error: overviewError } = useServerOverview();
+  const { overview, networkHistory, error: overviewError } = useServerOverview();
   const { processes, error: processesError } = useTopProcesses(10);
+  const { filesystems, error: filesystemsError } = useFilesystems();
+  const { interfaces, error: interfacesError } = useNetworkInterfaces();
 
   if (!overview) {
     return (
@@ -54,12 +62,21 @@ export function ServerPage() {
     >
       {overviewError && <p className={styles.error}>{overviewError}</p>}
       <ServerIdentity overview={overview} />
-      <ResourceUsage overview={overview} />
       <CpuCoreUsage cpu={overview.cpu} />
-      <div className={styles.details}>
-        <LoadAverage load={overview.load} />
-        <NetworkMetrics network={overview.network} />
+      <div className={styles.memory}>
+        <MemoryDetails memory={overview.memory} />
+        <SwapUsage swap={overview.swap} />
       </div>
+      <div className={styles.details}>
+        <LoadAverage
+          load={overview.load}
+          logicalCores={overview.cpu.logical_cores}
+        />
+        <NetworkMetrics network={overview.network} history={networkHistory} />
+      </div>
+      <NetworkInterfaceList interfaces={interfaces} error={interfacesError} />
+      <FilesystemList filesystems={filesystems} error={filesystemsError} />
+      <DiskIO diskIO={overview.disk_io} />
       <ProcessTable processes={processes} error={processesError} />
     </PageContainer>
   );

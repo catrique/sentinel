@@ -1,0 +1,13 @@
+.panel { padding: 22px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.panel header { display: flex; justify-content: space-between; gap: 16px; }
+.panel h2 { font-size: 15px; font-weight: 600; }
+.panel header p { margin-top: 4px; color: var(--text-muted); font-size: 11px; }
+.panel header strong { font: 600 24px var(--font-mono); }
+.panel > meter { width: 100%; height: 5px; margin: 18px 0; appearance: none; border: 0; background: var(--border); }
+.panel > meter::-webkit-meter-bar { height: 5px; border: 0; background: var(--border); }
+.panel > meter::-webkit-meter-optimum-value, .panel > meter::-moz-meter-bar { background: var(--info); }
+.panel dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 0; }
+.panel dl div { min-width: 0; }
+.panel dt { color: var(--text-muted); font-size: 10px; text-transform: uppercase; letter-spacing: .05em; }
+.panel dd { overflow: hidden; margin: 4px 0 0; font: 500 13px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 520px) { .panel dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

@@ -4,6 +4,7 @@ import secrets
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import psutil
@@ -14,6 +15,7 @@ from app.core.security import hash_password
 from app.modules.server.collectors.system_metrics_collector import (
     SystemMetricsCollector,
 )
+from app.modules.server.collectors.filesystem_collector import FilesystemCollector
 from app.modules.server.queries.get_server_overview.get_server_overview_query import (
     GetServerOverviewQuery,
 )
@@ -107,7 +109,7 @@ class SystemMetricsSamplerTests(unittest.TestCase):
         self.assertIsNotNone(second.network.download_bytes_per_second)
         self.assertGreaterEqual(second.network.upload_bytes_per_second or 0, 0)
         self.assertGreaterEqual(second.network.download_bytes_per_second or 0, 0)
-        self.assertEqual(self.collector._network_rate(1, 2, 1), 0)
+        self.assertIsNone(self.collector._network_rate(1, 2, 1))
 
     def test_query_reports_snapshot_as_temporarily_unavailable_before_first_sample(
         self,
@@ -139,6 +141,87 @@ class SystemMetricsSamplerTests(unittest.TestCase):
         with patch.object(psutil, 'getloadavg', side_effect=OSError):
             snapshot = self.collector.collect_overview(sample_interval_seconds=0.01)
         self.assertIsNone(snapshot.load)
+
+    def test_disk_io_rates_use_counter_delta(self) -> None:
+        previous = SimpleNamespace(
+            read_bytes_total=1_000,
+            write_bytes_total=2_000,
+            read_count=10,
+            write_count=20,
+        )
+        counters = SimpleNamespace(
+            read_bytes=1_500,
+            write_bytes=2_800,
+            read_count=14,
+            write_count=26,
+            read_time=12,
+            write_time=18,
+        )
+        values = self.collector._disk_counter_values(counters, previous, 2)
+        self.assertEqual(values['read_bytes_per_second'], 250)
+        self.assertEqual(values['write_bytes_per_second'], 400)
+        self.assertEqual(values['reads_per_second'], 2)
+        self.assertEqual(values['writes_per_second'], 3)
+
+    def test_reset_disk_counter_does_not_create_negative_rate(self) -> None:
+        self.assertIsNone(self.collector._counter_rate(10, 20, 1))
+
+    def test_network_rate_is_calculated_per_interface(self) -> None:
+        first = SimpleNamespace(
+            bytes_sent=100,
+            bytes_recv=200,
+            packets_sent=1,
+            packets_recv=2,
+            errin=0,
+            errout=0,
+            dropin=0,
+            dropout=0,
+        )
+        second = SimpleNamespace(**{**vars(first), 'bytes_sent': 160, 'bytes_recv': 300})
+        with patch.object(psutil, 'net_if_stats', return_value={}):
+            with patch.object(psutil, 'net_io_counters', return_value={'eth-test': first}):
+                initial = self.collector._network_interfaces([], 2)
+            with patch.object(psutil, 'net_io_counters', return_value={'eth-test': second}):
+                current = self.collector._network_interfaces(initial, 2)
+        self.assertEqual(current[0].upload_bytes_per_second, 30)
+        self.assertEqual(current[0].download_bytes_per_second, 50)
+
+    def test_inaccessible_filesystem_does_not_break_collection(self) -> None:
+        partitions = [
+            SimpleNamespace(device='/dev/denied', mountpoint='/denied', fstype='ext4'),
+            SimpleNamespace(device='/dev/ok', mountpoint='/ok', fstype='ext4'),
+        ]
+        usage = SimpleNamespace(total=100, used=40, free=60, percent=40)
+        with patch.object(psutil, 'disk_partitions', return_value=partitions), patch.object(
+            psutil,
+            'disk_usage',
+            side_effect=[PermissionError(), usage],
+        ):
+            filesystems = FilesystemCollector(cache_seconds=0).collect()
+        self.assertEqual([filesystem.mountpoint for filesystem in filesystems], ['/ok'])
+
+    def test_swap_schema_contains_real_counters(self) -> None:
+        swap = SimpleNamespace(
+            total=8_000,
+            used=2_000,
+            free=6_000,
+            percent=25,
+            sin=300,
+            sout=400,
+        )
+        with patch.object(psutil, 'swap_memory', return_value=swap):
+            metrics = self.collector._swap_metrics()
+        self.assertEqual(
+            metrics.model_dump(),
+            {
+                'percent': 25.0,
+                'total_bytes': 8_000,
+                'used_bytes': 2_000,
+                'free_bytes': 6_000,
+                'sin': 300,
+                'sout': 400,
+            },
+        )
 
 
 class ServerMetricsEndpointTests(unittest.TestCase):
@@ -218,6 +301,7 @@ class ServerMetricsEndpointTests(unittest.TestCase):
                 'sampled_at', 'sample_interval_seconds', 'hostname', 'platform',
                 'platform_release', 'architecture', 'uptime_seconds', 'boot_time',
                 'cpu', 'memory', 'swap', 'disk', 'load', 'network',
+                'disk_io',
             },
         )
         self.assertEqual(

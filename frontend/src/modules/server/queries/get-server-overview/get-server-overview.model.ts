@@ -18,9 +18,12 @@ export interface ServerMemoryMetrics {
 }
 
 export interface ServerSwapMetrics {
-  percent: number;
-  total_bytes: number;
-  used_bytes: number;
+  percent: number | null;
+  total_bytes: number | null;
+  used_bytes: number | null;
+  free_bytes: number | null;
+  sin: number | null;
+  sout: number | null;
 }
 
 export interface ServerDiskMetrics {
@@ -46,6 +49,25 @@ export interface ServerNetworkMetrics {
   download_bytes_per_second: number | null;
 }
 
+export interface ServerDiskIODeviceMetrics {
+  name: string;
+  read_bytes_total: number;
+  write_bytes_total: number;
+  read_count: number;
+  write_count: number;
+  read_time: number | null;
+  write_time: number | null;
+  read_bytes_per_second: number | null;
+  write_bytes_per_second: number | null;
+  reads_per_second: number | null;
+  writes_per_second: number | null;
+}
+
+export interface ServerDiskIOMetrics
+  extends Omit<ServerDiskIODeviceMetrics, 'name'> {
+  devices: ServerDiskIODeviceMetrics[];
+}
+
 export interface ServerOverview {
   sampled_at: string;
   sample_interval_seconds: number | null;
@@ -61,4 +83,5 @@ export interface ServerOverview {
   disk: ServerDiskMetrics;
   load: ServerLoadMetrics | null;
   network: ServerNetworkMetrics;
+  disk_io: ServerDiskIOMetrics | null;
 }

@@ -1,5 +1,6 @@
 import { formatBytes } from '../../../../shared/formatters/format-bytes';
 import { formatPercentage } from '../../../../shared/formatters/format-percentage';
+import { formatOptionalBytes } from '../../helpers/format-server-metric';
 import type { ServerOverview } from '../../queries/get-server-overview/get-server-overview.model';
 import { ServerMetricCard } from '../ServerMetricCard/ServerMetricCard';
 import styles from './ResourceUsage.module.css';
@@ -31,8 +32,8 @@ export function ResourceUsage({ overview }: { overview: ServerOverview }) {
       <ServerMetricCard
         label='Swap'
         value={formatPercentage(overview.swap.percent)}
-        percent={overview.swap.percent}
-        detail={`${formatBytes(overview.swap.used_bytes)} / ${formatBytes(overview.swap.total_bytes)}`}
+        percent={overview.swap.percent ?? undefined}
+        detail={`${formatOptionalBytes(overview.swap.used_bytes)} / ${formatOptionalBytes(overview.swap.total_bytes)}`}
       />
     </section>
   );

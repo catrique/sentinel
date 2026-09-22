@@ -1,0 +1,10 @@
+.chart { margin-top: 18px; }
+.chart svg { display: block; width: 100%; height: 120px; border: 1px solid var(--border); border-radius: 6px; background: color-mix(in srgb, var(--surface) 94%, var(--accent)); }
+.chart path { fill: none; vector-effect: non-scaling-stroke; }
+.grid { stroke: var(--border); stroke-width: 1; }
+.download { stroke: var(--info); stroke-width: 2; }
+.upload { stroke: var(--accent); stroke-width: 2; }
+.legend { display: flex; gap: 16px; margin-top: 8px; color: var(--text-muted); font-size: 10px; }
+.legend span::before { display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--info); content: ''; }
+.legend span:nth-child(2)::before { background: var(--accent); }
+.legend small { margin-left: auto; }

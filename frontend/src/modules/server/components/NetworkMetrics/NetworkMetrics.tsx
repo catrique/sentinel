@@ -2,10 +2,18 @@ import { ArrowDown, ArrowUp } from 'lucide-react';
 
 import { formatBytes } from '../../../../shared/formatters/format-bytes';
 import { formatBytesPerSecond } from '../../../../shared/formatters/format-bytes-per-second';
+import type { NetworkHistorySample } from '../../helpers/append-network-history';
 import type { ServerNetworkMetrics } from '../../queries/get-server-overview/get-server-overview.model';
+import { NetworkTrafficChart } from '../NetworkTrafficChart/NetworkTrafficChart';
 import styles from './NetworkMetrics.module.css';
 
-export function NetworkMetrics({ network }: { network: ServerNetworkMetrics }) {
+export function NetworkMetrics({
+  network,
+  history,
+}: {
+  network: ServerNetworkMetrics;
+  history: NetworkHistorySample[];
+}) {
   const metrics = [
     {
       label: 'Recebido',
@@ -53,6 +61,7 @@ export function NetworkMetrics({ network }: { network: ServerNetworkMetrics }) {
           </article>
         ))}
       </div>
+      <NetworkTrafficChart history={history} />
     </section>
   );
 }

@@ -1,0 +1,7 @@
+.panel { min-width: 0; padding: 22px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.panel > header { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.panel h2 { font-size: 15px; font-weight: 600; }
+.panel header p, .panel header > span { margin-top: 4px; color: var(--text-muted); font-size: 11px; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.error { margin-bottom: 14px; color: var(--warning); font-size: 11px; }
+@media (max-width: 760px) { .grid { grid-template-columns: 1fr; } .panel header > span { display: none; } }

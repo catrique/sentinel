@@ -3,6 +3,11 @@
   grid-template-columns: minmax(280px, 0.75fr) minmax(420px, 1.25fr);
   gap: 20px;
 }
+.memory {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 0.7fr);
+  gap: 20px;
+}
 .error {
   padding: 10px 14px;
   border: 1px solid color-mix(in srgb, var(--warning) 25%, transparent);
@@ -12,7 +17,8 @@
   font-size: 11px;
 }
 @media (max-width: 900px) {
-  .details {
+  .details,
+  .memory {
     grid-template-columns: 1fr;
   }
 }

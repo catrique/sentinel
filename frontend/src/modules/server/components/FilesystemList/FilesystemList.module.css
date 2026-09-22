@@ -1,0 +1,18 @@
+.panel { min-width: 0; padding: 22px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.panel > header { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.panel h2 { font-size: 15px; font-weight: 600; }
+.panel header p, .panel header span, .empty { margin-top: 4px; color: var(--text-muted); font-size: 11px; }
+.list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.list article { min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: 7px; }
+.heading { display: flex; justify-content: space-between; gap: 12px; }
+.heading div { display: grid; min-width: 0; }
+.heading strong { overflow: hidden; font: 600 14px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+.heading span { overflow: hidden; margin-top: 4px; color: var(--text-muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.heading b { font: 600 14px var(--font-mono); }
+.list meter { width: 100%; height: 4px; margin: 14px 0 8px; appearance: none; border: 0; background: var(--border); }
+.list meter::-webkit-meter-bar { height: 4px; border: 0; background: var(--border); }
+.list meter::-webkit-meter-optimum-value, .list meter::-moz-meter-bar { background: var(--accent); }
+.list article > p { color: var(--text-secondary); font: 11px var(--font-mono); }
+.list article > p span { color: var(--text-muted); }
+.error { margin-bottom: 14px; color: var(--warning); font-size: 11px; }
+@media (max-width: 720px) { .list { grid-template-columns: 1fr; } }

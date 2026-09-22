@@ -10,7 +10,13 @@ function formatLoad(value: number | undefined): string {
       }).format(value);
 }
 
-export function LoadAverage({ load }: { load: ServerLoadMetrics | null }) {
+export function LoadAverage({
+  load,
+  logicalCores,
+}: {
+  load: ServerLoadMetrics | null;
+  logicalCores: number | null;
+}) {
   const values = [
     { label: '1 min', value: load?.one_minute },
     { label: '5 min', value: load?.five_minutes },
@@ -21,7 +27,10 @@ export function LoadAverage({ load }: { load: ServerLoadMetrics | null }) {
     <section className={styles.panel} aria-labelledby='load-average-title'>
       <header>
         <h2 id='load-average-title'>Load Average</h2>
-        <p>Média de processos aguardando recursos</p>
+        <p>
+          Média de processos aguardando recursos · {logicalCores ?? '—'} CPUs
+          lógicas
+        </p>
       </header>
       <dl>
         {values.map((item) => (
