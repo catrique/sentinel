@@ -35,7 +35,7 @@ export function Topbar({
         </span>
         <span className={styles.environment} title='Ambiente demonstrativo'>
           {platformMock.environment}
-          <small>mock</small>
+          <small>prévia</small>
         </span>
         <StatusBadge tone='success'>Sistema operacional</StatusBadge>
       </div>

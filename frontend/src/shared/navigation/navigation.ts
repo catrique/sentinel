@@ -1,5 +1,6 @@
 import {
   Activity,
+  Cpu,
   Database,
   LayoutDashboard,
   Server,
@@ -15,6 +16,7 @@ export const navigationGroups = [
       { path: '/applications', label: 'Sistemas', icon: Server },
       { path: '/requests', label: 'Requisições', icon: Activity },
       { path: '/database', label: 'Banco de dados', icon: Database },
+      { path: '/server', label: 'Servidor', icon: Cpu },
     ],
   },
   {

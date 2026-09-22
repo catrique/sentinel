@@ -22,7 +22,7 @@ export function DatabasePage() {
           <h2>{databaseMock.engine}</h2>
           <p>{databaseMock.version}</p>
         </div>
-        <StatusBadge tone='success'>Online · mock</StatusBadge>
+        <StatusBadge tone='success'>Online · prévia</StatusBadge>
       </div>
       <MetricGrid metrics={databaseMock.metrics} />
       <Panel

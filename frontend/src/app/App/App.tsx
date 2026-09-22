@@ -9,6 +9,7 @@ import { RequestsPage } from '../../modules/requests/pages/RequestsPage/Requests
 import { DatabasePage } from '../../modules/database/pages/DatabasePage/DatabasePage';
 import { SecurityPage } from '../../modules/security/pages/SecurityPage/SecurityPage';
 import { SettingsPage } from '../../modules/settings/pages/SettingsPage/SettingsPage';
+import { ServerPage } from '../../modules/server/pages/ServerPage/ServerPage';
 import { LoadingState } from '../../shared/components/LoadingState/LoadingState';
 import { EmptyState } from '../../shared/components/EmptyState/EmptyState';
 import styles from './App.module.css';
@@ -74,6 +75,7 @@ export default function App() {
         />
         <Route path='requests' element={<RequestsPage />} />
         <Route path='database' element={<DatabasePage />} />
+        <Route path='server' element={<ServerPage />} />
         <Route path='security' element={<SecurityPage />} />
         <Route path='settings' element={<SettingsPage />} />
         <Route path='*' element={<Navigate to='/' replace />} />

@@ -1,6 +1,6 @@
 # Frontend do Sentinel
 
-Fundação visual em React, TypeScript e CSS Modules. Somente autenticação e status consomem a API real. Métricas, sistemas, eventos e configurações são demonstrações tipadas.
+Interface React, TypeScript e CSS Modules. Autenticação, status, recursos do host e processos consomem a API real; sistemas, tráfego HTTP, banco de dados, segurança e configurações continuam como demonstrações tipadas.
 
 ## Executar e verificar
 
@@ -25,7 +25,8 @@ VITE_API_BASE_URL=/sentinel-api/api
 | Rota | Conteúdo |
 | --- | --- |
 | `/sentinel/login` | Login real |
-| `/sentinel/` | Visão geral, recursos e tráfego demonstrativos |
+| `/sentinel/` | Visão geral com CPU, RAM, disco e uptime reais |
+| `/sentinel/server` | Recursos, rede, load average e processos reais do host |
 | `/sentinel/applications` | Sistemas com busca local |
 | `/sentinel/applications/:applicationId` | Processo, latência, endpoints, erros e recursos |
 | `/sentinel/requests` | Tráfego HTTP e filtros locais da amostra |
@@ -35,7 +36,7 @@ VITE_API_BASE_URL=/sentinel-api/api
 
 As páginas internas só são renderizadas depois de uma resposta válida de `GetStatusQuery`. O login usa `AuthenticateUserQuery` e guarda o token pelo `AuthService` e `TokenStorageService`. O cliente HTTP centraliza o Bearer e limpa a sessão em um 401, notificando a interface. Refresh revalida a sessão. Falhas de conexão mostram uma opção de tentar novamente sem liberar o conteúdo protegido.
 
-O indicador Online representa a validação feita na sessão; não há polling ou coleta contínua.
+O indicador Online da navegação representa a validação feita na sessão. O módulo de servidor consulta o overview a cada 5 segundos e os processos a cada 10 segundos, preserva a última amostra válida durante falhas e cancela as subscriptions ao desmontar.
 
 ## Organização
 
@@ -61,10 +62,11 @@ src/
     ├── auth/                   # LoginForm, LoginPage, hook de sessão e Query
     ├── status/queries/         # GetStatusQuery existente
     ├── applications/           # Listagem e detalhe
-    ├── dashboard/
+    ├── dashboard/              # Recursos reais e demais painéis demonstrativos
     ├── requests/
     ├── database/
     ├── security/
+    ├── server/                 # Queries, polling, página e componentes do host
     └── settings/
 ```
 
@@ -83,4 +85,4 @@ Typecheck e build aprovados. O build de produção foi exercitado no navegador c
 
 Foram verificados login válido e inválido, Bearer, logout, refresh, sessão inválida, 401 com corpo não JSON, indisponibilidade e recuperação, todas as rotas, busca, filtros e navegação responsiva em 1366, 1920, 768 e 390 px. Nenhum erro de execução no navegador e nenhuma violação apontada pela auditoria automatizada axe WCAG A/AA nas páginas verificadas.
 
-`fetch` permanece apenas em `HttpClientService`, e `sessionStorage` apenas em `TokenStorageService`. Não há novas chamadas de API além das rotas existentes de autenticação e status.
+`fetch` permanece apenas em `HttpClientService`, e `sessionStorage` apenas em `TokenStorageService`. As queries do servidor conhecem somente `/server/overview` e `/server/processes`; a URL de infraestrutura continua centralizada na configuração do ambiente.

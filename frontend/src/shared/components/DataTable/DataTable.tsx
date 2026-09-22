@@ -12,7 +12,7 @@ export function DataTable<T>({
     return (
       <EmptyState
         title='Nenhum resultado'
-        description='Ajuste os filtros para encontrar registros nesta demonstração.'
+        description='Ajuste os filtros ou aguarde a chegada de novos registros.'
       />
     );
   return (

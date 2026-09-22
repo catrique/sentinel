@@ -1,0 +1,38 @@
+.panel {
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.panel header h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.panel header p {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.panel dl {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin: 24px 0 0;
+}
+.panel dl div {
+  display: grid;
+  gap: 5px;
+  padding-left: 16px;
+  border-left: 2px solid var(--border);
+}
+.panel dt {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.panel dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}

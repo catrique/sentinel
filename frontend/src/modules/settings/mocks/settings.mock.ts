@@ -9,7 +9,7 @@ export const settingsMock: SettingsGroup[] = [
       'Identidade demonstrativa do nó. A URL da API utiliza a configuração atual do frontend.',
     items: [
       { label: 'Nome do nó', value: platformMock.nodeName },
-      { label: 'Ambiente', value: `${platformMock.environment} (mock)` },
+      { label: 'Ambiente', value: `${platformMock.environment} (prévia)` },
       { label: 'API', value: environment.apiBaseUrl },
     ],
   },

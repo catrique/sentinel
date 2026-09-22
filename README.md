@@ -1,6 +1,6 @@
 # Sentinel
 
-Base inicial da plataforma privada Sentinel, com API FastAPI autenticada por JWT e interface React + TypeScript mínima. Esta etapa não inclui monitoramento, banco de dados, serviços ou alterações de Nginx.
+Plataforma privada Sentinel, com API FastAPI autenticada por JWT e interface React + TypeScript. O primeiro coletor real observa recursos e processos do servidor atual; ainda não há histórico, persistência, monitoramento de aplicações, banco de dados ou alterações de Nginx.
 
 ## Backend no Windows Git Bash
 
@@ -38,9 +38,12 @@ SENTINEL_ALLOWED_CLIENT_IPS=10.1.13.19
 SENTINEL_TRUSTED_PROXY_IPS=127.0.0.1,::1
 SENTINEL_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 SENTINEL_ALLOWED_HOSTS=localhost,127.0.0.1
+SENTINEL_SYSTEM_DISK_PATH=
 ```
 
 As listas são separadas por vírgula. Clientes e proxies aceitam IPs individuais IPv4/IPv6 e redes CIDR, por exemplo `10.1.13.19,10.1.13.20,10.1.14.0/24`. CIDRs com bits de host preenchidos são rejeitados para não ampliar acesso por engano. Sem configuração de clientes, toda a API fica bloqueada; sem hosts configurados, o TrustedHost rejeita as requisições, inclusive `/health`.
+
+`SENTINEL_SYSTEM_DISK_PATH` seleciona o filesystem exibido nas métricas. Quando vazio, o Sentinel usa automaticamente a raiz do filesystem no Linux e o drive da aplicação no Windows.
 
 O fluxo é **allowlist de IP → TrustedHost → CORS → JWT → Query/Command**. A restrição cobre `/api` e `/api/*`, inclusive login e preflight, antes de ler credenciais. Um IP bloqueado recebe `403` com `{"detail":"Acesso não autorizado."}`. `/health` não exige IP autorizado nem JWT e retorna somente `{"status":"ok"}`, desde que o Host esteja permitido.
 
@@ -61,7 +64,7 @@ python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```
 
-Os testes usam credenciais temporárias, sem alterar o `.env` real, e cobrem IPs/CIDRs, proxies confiáveis, spoofing, IPv6, login/JWT, ordem dos middlewares, health check, CORS, TrustedHost e configuração inválida. As dependências de teste não fazem parte dos requirements de produção.
+Os testes usam credenciais temporárias, sem alterar o `.env` real, e cobrem IPs/CIDRs, proxies confiáveis, spoofing, IPv6, login/JWT, ordem dos middlewares, health check, CORS, TrustedHost, configuração inválida e métricas reais do servidor. As dependências de teste não fazem parte dos requirements de produção.
 
 ## Frontend
 
@@ -86,5 +89,7 @@ As diferenças privadas do backend ficam em `backend/.env` e `backend/apps.yml`.
 - `GET /health`: health check público.
 - `POST /api/auth/token`: recebe `username` e `password` em JSON e retorna o Bearer Token.
 - `GET /api/status`: exige `Authorization: Bearer <token>`.
+- `GET /api/server/overview`: recursos e identidade atuais do host; exige Bearer Token.
+- `GET /api/server/processes?limit=10`: processos com maior consumo, com limite entre 1 e 50; exige Bearer Token.
 
 Os workflows em `.github/workflows/` somente publicam os arquivos nos destinos configurados; eles não reiniciam serviços nem alteram o Nginx.

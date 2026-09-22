@@ -7,12 +7,20 @@ interface PageContainerProps {
   description: string;
   children: ReactNode;
   action?: ReactNode;
+  footer?: {
+    primary: string;
+    secondary: string;
+  };
 }
 export function PageContainer({
   title,
   description,
   children,
   action,
+  footer = {
+    primary: 'Dados demonstrativos · coletores ainda não conectados',
+    secondary: 'Sentinel / Prévia visual',
+  },
 }: PageContainerProps) {
   return (
     <div className={styles.page}>
@@ -32,8 +40,8 @@ export function PageContainer({
       </header>
       <div className={styles.content}>{children}</div>
       <footer className={styles.footer}>
-        <span>Dados demonstrativos · coletores ainda não conectados</span>
-        <span>Sentinel / Prévia visual</span>
+        <span>{footer.primary}</span>
+        <span>{footer.secondary}</span>
       </footer>
     </div>
   );

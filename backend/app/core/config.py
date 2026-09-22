@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     environment: str
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=9000, ge=1, le=65535)
+    system_disk_path: Path | None = None
     username: str
     password_hash: SecretStr = Field(min_length=1)
     secret_key: SecretStr = Field(min_length=32)
@@ -43,6 +44,13 @@ class Settings(BaseSettings):
     trusted_proxy_ips: Annotated[tuple[IPNetwork, ...], NoDecode] = ()
     allowed_origins: Annotated[tuple[str, ...], NoDecode] = ()
     allowed_hosts: Annotated[tuple[str, ...], NoDecode] = ()
+
+    @field_validator('system_disk_path', mode='before')
+    @classmethod
+    def parse_optional_path(cls, value: Any) -> Path | None:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return Path(value)
 
     @field_validator('allowed_client_ips', 'trusted_proxy_ips', mode='before')
     @classmethod

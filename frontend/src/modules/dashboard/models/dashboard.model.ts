@@ -1,6 +1,5 @@
 import type {
   ChartPoint,
-  Metric,
   StatusTone,
 } from '../../../shared/models/metric.model';
 export interface OverviewSummary {
@@ -12,7 +11,6 @@ export interface OverviewSummary {
   rows: { label: string; value: string; tone: StatusTone }[];
 }
 export interface DashboardSnapshot {
-  resources: Metric[];
   traffic: ChartPoint[];
   trafficTotal: string;
   summaries: OverviewSummary[];

@@ -7,41 +7,8 @@ const totalRequests = applicationsMock.reduce(
   0,
 );
 
-// Somente métricas demonstrativas. O status real da API fica na sessão.
+// Apenas painéis ainda sem coletores reais permanecem nesta fonte demonstrativa.
 export const dashboardMock: DashboardSnapshot = {
-  resources: [
-    {
-      label: 'CPU',
-      value: '21',
-      unit: '%',
-      description: '8 vCPUs · carga estável',
-      progress: 21,
-      tone: 'info',
-    },
-    {
-      label: 'Memória RAM',
-      value: '47',
-      unit: '%',
-      description: '7,5 GB de 16 GB',
-      progress: 47,
-      tone: 'success',
-    },
-    {
-      label: 'Armazenamento',
-      value: '38',
-      unit: '%',
-      description: '76 GB de 200 GB',
-      progress: 38,
-      tone: 'info',
-    },
-    {
-      label: 'Uptime',
-      value: '18d',
-      unit: '4h',
-      description: 'Desde 03 set · 08:32',
-      tone: 'success',
-    },
-  ],
   traffic: [
     12, 10, 14, 11, 9, 8, 12, 20, 34, 42, 35, 46, 40, 34, 48, 62, 46, 56, 44,
     51, 38, 42, 28, 32, 24,
