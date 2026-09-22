@@ -24,13 +24,16 @@ class ClientIPResolver:
             # Proxies append their peer to the right. Never trust the first
             # entry blindly: it may have been supplied by the client itself.
             chain = ','.join(forwarded).split(',')
-            for entry in reversed(chain):
-                address = self._parse_address(entry.strip())
-                if address is None:
-                    return None
+            addresses = [self._parse_address(entry.strip()) for entry in chain]
+            # Validate the complete header before using any entry. Otherwise a
+            # malformed value to the left of a valid address could be ignored.
+            if any(address is None for address in addresses):
+                return None
+            for address in reversed(addresses):
+                assert address is not None
                 if not self._is_trusted(address):
                     return address
-            return self._parse_address(chain[0].strip())
+            return addresses[0]
 
         real_ip = request.headers.getlist('x-real-ip')
         if real_ip:

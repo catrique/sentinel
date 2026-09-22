@@ -1,3 +1,4 @@
+import asyncio
 import os
 import secrets
 import unittest
@@ -12,6 +13,7 @@ from starlette.requests import Request
 from app.core.config import Settings, get_settings
 from app.core.security import hash_password
 from app.security.client_ip import ClientIPResolver
+from app.security.ip_allowlist import IPAllowlistMiddleware
 
 
 class AccessSecurityTests(unittest.TestCase):
@@ -85,6 +87,13 @@ class AccessSecurityTests(unittest.TestCase):
         response = self.client('127.0.0.1').get('/api/status', headers={'X-Forwarded-For': '10.1.13.19'})
         self.assertEqual(response.status_code, 401)
 
+    def test_trusted_proxy_external_forwarded_for_is_forbidden(self) -> None:
+        response = self.client('127.0.0.1').get(
+            '/api/status',
+            headers={'X-Forwarded-For': '179.84.134.86'},
+        )
+        self.assert_forbidden(response)
+
     def test_untrusted_peer_cannot_spoof_forwarded_headers(self) -> None:
         response = self.client('10.1.13.20').get('/api/status', headers={
             'X-Forwarded-For': '10.1.13.19', 'X-Real-IP': '10.1.13.19',
@@ -128,7 +137,14 @@ class AccessSecurityTests(unittest.TestCase):
 
     def test_invalid_forwarded_ip_denies_without_falling_back(self) -> None:
         client = self.client('127.0.0.1')
-        for value in ('', 'unknown', '10.1.13.19,', '10.1.13.19:80', '::1%lo'):
+        for value in (
+            '',
+            'unknown',
+            'unknown, 10.1.13.19',
+            '10.1.13.19,',
+            '10.1.13.19:80',
+            '::1%lo',
+        ):
             with self.subTest(value=value):
                 self.assert_forbidden(client.get('/api/status', headers={
                     'X-Forwarded-For': value, 'X-Real-IP': '10.1.13.19',
@@ -169,6 +185,17 @@ class AccessSecurityTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {'message': 'Positivo e operando'})
 
+    def test_trusted_proxy_allowed_ip_with_valid_token_returns_200(self) -> None:
+        client = self.client('127.0.0.1')
+        proxy_headers = {'X-Forwarded-For': '10.1.13.19'}
+        login = client.post('/api/auth/token', json=self.credentials, headers=proxy_headers)
+        token = login.json()['access_token']
+        response = client.get(
+            '/api/status',
+            headers={**proxy_headers, 'Authorization': f'Bearer {token}'},
+        )
+        self.assertEqual(response.status_code, 200)
+
     def test_authorized_invalid_password_returns_401(self) -> None:
         response = self.client().post('/api/auth/token', json={
             **self.credentials, 'password': 'incorrect',
@@ -200,17 +227,51 @@ class AccessSecurityTests(unittest.TestCase):
         })
         self.assert_forbidden(response)
 
-    def test_health_works_for_blocked_ip_without_sensitive_data(self) -> None:
+    def test_health_is_also_protected(self) -> None:
         response = self.client('10.1.13.20').get('/health')
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {'status': 'ok'})
+        self.assert_forbidden(response)
 
     def test_api_root_and_unknown_api_routes_are_also_protected(self) -> None:
         client = self.client('10.1.13.20')
         for path in ('/api', '/api/', '/api/unknown', '/api%2Fstatus'):
             with self.subTest(path=path):
                 self.assert_forbidden(client.get(path))
-        self.assertEqual(client.get('/api-other').status_code, 404)
+        self.assert_forbidden(client.get('/api-other'))
+
+    def test_root_path_cannot_bypass_allowlist(self) -> None:
+        async def downstream(scope, receive, send) -> None:
+            self.fail('A request bloqueada não pode chegar ao app.')
+
+        middleware = IPAllowlistMiddleware(
+            downstream,
+            self.settings.allowed_client_ips,
+            ClientIPResolver(self.settings.trusted_proxy_ips),
+        )
+        scope = {
+            'type': 'http',
+            'asgi': {'version': '3.0'},
+            'http_version': '1.1',
+            'method': 'GET',
+            'scheme': 'http',
+            'root_path': '/sentinel-api',
+            # Uvicorn 0.53 prepends root_path to the incoming path.
+            'path': '/sentinel-api/api/status',
+            'raw_path': b'/sentinel-api/api/status',
+            'query_string': b'',
+            'headers': [(b'x-forwarded-for', b'179.84.134.86')],
+            'client': ('127.0.0.1', 12345),
+            'server': ('127.0.0.1', 9000),
+        }
+        messages = []
+
+        async def receive():
+            return {'type': 'http.request', 'body': b'', 'more_body': False}
+
+        async def send(message) -> None:
+            messages.append(message)
+
+        asyncio.run(middleware(scope, receive, send))  # type: ignore[arg-type]
+        self.assertEqual(messages[0]['status'], 403)
 
     def test_cors_allows_only_configured_origin_methods_and_headers(self) -> None:
         client = self.client()
