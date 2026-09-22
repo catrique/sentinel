@@ -39,5 +39,9 @@ class GetRequestsOverviewQuery(BaseQuery[RequestsOverviewResponse]):
         snapshot = self.repository.refresh()
         return RequestsOverviewResponse(
             **response_metadata(snapshot),
-            **RequestStatistics.overview(snapshot.events),
+            **(
+                RequestStatistics.overview(snapshot.events)
+                if snapshot.telemetry_active
+                else RequestStatistics.unavailable_overview()
+            ),
         )

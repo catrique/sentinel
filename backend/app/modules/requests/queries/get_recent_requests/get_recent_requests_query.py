@@ -44,13 +44,17 @@ class GetRecentRequestsQuery(BaseQuery[RecentRequestsResponse]):
         snapshot = self.repository.refresh()
         return RecentRequestsResponse(
             **response_metadata(snapshot),
-            items=RequestStatistics.recent(
-                snapshot.events,
-                application_id=self.application_id,
-                method=self.method,
-                status=self.status,
-                ip=self.ip,
-                path=self.path,
-                limit=self.limit,
+            items=(
+                RequestStatistics.recent(
+                    snapshot.events,
+                    application_id=self.application_id,
+                    method=self.method,
+                    status=self.status,
+                    ip=self.ip,
+                    path=self.path,
+                    limit=self.limit,
+                )
+                if snapshot.telemetry_active
+                else []
             ),
         )

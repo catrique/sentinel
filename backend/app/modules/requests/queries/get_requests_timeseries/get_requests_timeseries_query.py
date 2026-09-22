@@ -41,5 +41,9 @@ class GetRequestsTimeseriesQuery(BaseQuery[RequestsTimeseriesResponse]):
             **response_metadata(snapshot),
             period=self.period,
             bucket=self.bucket,
-            buckets=RequestStatistics.timeseries(snapshot.events, self.period, self.bucket),
+            buckets=(
+                RequestStatistics.timeseries(snapshot.events, self.period, self.bucket)
+                if snapshot.telemetry_active
+                else []
+            ),
         )

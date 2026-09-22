@@ -12,11 +12,11 @@ class ProcessSnapshot:
     name: str
     pid: int | None
     status: ProcessStatus
-    cpu_percent: float
-    memory_bytes: int
+    cpu_percent: float | None
+    memory_bytes: int | None
     uptime_seconds: int | None
     restart_count: int
-    last_restart_at: datetime | None
+    last_start_at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)

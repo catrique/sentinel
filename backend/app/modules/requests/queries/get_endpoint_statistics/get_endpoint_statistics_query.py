@@ -43,11 +43,15 @@ class GetEndpointStatisticsQuery(BaseQuery[EndpointStatisticsResponse]):
         snapshot = self.repository.refresh()
         return EndpointStatisticsResponse(
             **response_metadata(snapshot),
-            items=RequestStatistics.endpoint_statistics(
-                snapshot.events,
-                period=self.period,
-                application_id=self.application_id,
-                limit=self.limit,
-                sort=self.sort,
+            items=(
+                RequestStatistics.endpoint_statistics(
+                    snapshot.events,
+                    period=self.period,
+                    application_id=self.application_id,
+                    limit=self.limit,
+                    sort=self.sort,
+                )
+                if snapshot.telemetry_active
+                else []
             ),
         )

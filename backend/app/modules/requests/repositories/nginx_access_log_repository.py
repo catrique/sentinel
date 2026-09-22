@@ -1,5 +1,6 @@
 from collections import deque
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
 from typing import BinaryIO, Literal
@@ -9,7 +10,14 @@ from app.modules.requests.parsers.nginx_json_log_parser import NginxJsonLogParse
 from app.modules.requests.services.application_matcher import ApplicationMatcher
 from app.modules.requests.services.request_path_normalizer import RequestPathNormalizer
 
-CollectionState = Literal['available', 'disabled', 'missing', 'inaccessible', 'empty']
+CollectionState = Literal[
+    'available',
+    'disabled',
+    'not_configured',
+    'missing',
+    'inaccessible',
+    'empty',
+]
 READ_BLOCK_SIZE = 64 * 1024
 TAIL_MARKER_SIZE = 128
 
@@ -20,6 +28,13 @@ class RepositorySnapshot:
     state: CollectionState
     invalid_lines: int
     truncated: bool
+    last_ingest_at: datetime | None = None
+    source_exists: bool | None = None
+    source_readable: bool | None = None
+
+    @property
+    def telemetry_active(self) -> bool:
+        return self.state in {'available', 'empty'}
 
 
 class NginxAccessLogRepository:
@@ -46,16 +61,27 @@ class NginxAccessLogRepository:
         self._pending = b''
         self._tail_marker = b''
         self._truncated = False
+        self._last_ingest_at: datetime | None = None
 
     def refresh(self) -> RepositorySnapshot:
         with self._lock:
             if not self.enabled:
-                return self._snapshot('disabled')
+                return self._snapshot(
+                    'disabled',
+                    source_exists=None,
+                    source_readable=None,
+                )
             if self.log_path is None:
-                return self._snapshot('missing')
+                return self._snapshot(
+                    'not_configured',
+                    source_exists=False,
+                    source_readable=False,
+                )
 
+            source_exists: bool | None = None
             try:
                 stat = self.log_path.stat()
+                source_exists = True
                 identity = (stat.st_dev, stat.st_ino)
                 reset_required = (
                     not self._initialized
@@ -69,11 +95,23 @@ class NginxAccessLogRepository:
                     self._read_appended_lines()
             except FileNotFoundError:
                 self._reset_file_state()
-                return self._snapshot('missing')
+                return self._snapshot(
+                    'missing',
+                    source_exists=False,
+                    source_readable=False,
+                )
             except (OSError, PermissionError):
-                return self._snapshot('inaccessible')
+                return self._snapshot(
+                    'inaccessible',
+                    source_exists=source_exists,
+                    source_readable=False,
+                )
 
-            return self._snapshot('available' if self._events else 'empty')
+            return self._snapshot(
+                'available' if self._events else 'empty',
+                source_exists=True,
+                source_readable=True,
+            )
 
     def _reload_tail(self, identity: tuple[int, int]) -> None:
         self._events.clear()
@@ -89,7 +127,8 @@ class NginxAccessLogRepository:
                 complete_lines = complete_lines[-self.max_events :]
                 started_after_file_start = True
             self._truncated = started_after_file_start
-            self._consume_lines(complete_lines)
+            if self._consume_lines(complete_lines):
+                self._last_ingest_at = datetime.now(timezone.utc)
             self._position = file_size
             self._tail_marker = self._read_tail_marker(log_file, file_size)
 
@@ -102,7 +141,8 @@ class NginxAccessLogRepository:
             data = self._pending + log_file.read()
             self._position = log_file.tell()
             complete_lines, self._pending = self._split_complete_lines(data)
-            self._consume_lines(complete_lines)
+            if self._consume_lines(complete_lines):
+                self._last_ingest_at = datetime.now(timezone.utc)
             self._tail_marker = self._read_tail_marker(log_file, self._position)
 
     def _read_recent_data(self, log_file: BinaryIO) -> tuple[bytes, bool]:
@@ -125,7 +165,8 @@ class NginxAccessLogRepository:
             data = data[first_newline + 1 :] if first_newline >= 0 else b''
         return data, started_after_file_start
 
-    def _consume_lines(self, lines: list[bytes]) -> None:
+    def _consume_lines(self, lines: list[bytes]) -> int:
+        consumed = 0
         for line in lines:
             event = self.parser.parse(line)
             if event is None:
@@ -140,6 +181,8 @@ class NginxAccessLogRepository:
             if len(self._events) == self.max_events:
                 self._truncated = True
             self._events.append(enriched)
+            consumed += 1
+        return consumed
 
     @staticmethod
     def _split_complete_lines(data: bytes) -> tuple[list[bytes], bytes]:
@@ -179,10 +222,19 @@ class NginxAccessLogRepository:
         self._tail_marker = b''
         self._truncated = False
 
-    def _snapshot(self, state: CollectionState) -> RepositorySnapshot:
+    def _snapshot(
+        self,
+        state: CollectionState,
+        *,
+        source_exists: bool | None,
+        source_readable: bool | None,
+    ) -> RepositorySnapshot:
         return RepositorySnapshot(
             events=tuple(self._events),
             state=state,
             invalid_lines=self.parser.invalid_lines,
             truncated=self._truncated,
+            last_ingest_at=self._last_ingest_at,
+            source_exists=source_exists,
+            source_readable=source_readable,
         )

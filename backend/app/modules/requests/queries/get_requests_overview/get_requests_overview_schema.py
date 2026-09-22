@@ -6,19 +6,19 @@ from app.modules.requests.queries.common_schema import RequestsResponseBase
 
 
 class RequestWindowCounts(BaseModel):
-    today: int = Field(ge=0)
-    last_hour: int = Field(ge=0)
-    last_minute: int = Field(ge=0)
-    last_second: int = Field(ge=0)
+    today: int | None = Field(default=None, ge=0)
+    last_hour: int | None = Field(default=None, ge=0)
+    last_minute: int | None = Field(default=None, ge=0)
+    last_second: int | None = Field(default=None, ge=0)
 
 
 class RequestLatency(BaseModel):
-    average_ms: float = Field(ge=0)
-    p50_ms: float = Field(ge=0)
-    p90_ms: float = Field(ge=0)
-    p95_ms: float = Field(ge=0)
-    p99_ms: float = Field(ge=0)
-    max_ms: float = Field(ge=0)
+    average_ms: float | None = Field(default=None, ge=0)
+    p50_ms: float | None = Field(default=None, ge=0)
+    p90_ms: float | None = Field(default=None, ge=0)
+    p95_ms: float | None = Field(default=None, ge=0)
+    p99_ms: float | None = Field(default=None, ge=0)
+    max_ms: float | None = Field(default=None, ge=0)
 
 
 class TopIp(BaseModel):
@@ -41,8 +41,8 @@ class TopApplication(BaseModel):
 
 class RequestsOverviewResponse(RequestsResponseBase):
     requests: RequestWindowCounts
-    unique_ips: int = Field(ge=0)
-    error_rate_percent: float = Field(ge=0, le=100)
+    unique_ips: int | None = Field(default=None, ge=0)
+    error_rate_percent: float | None = Field(default=None, ge=0, le=100)
     latency: RequestLatency
     status_groups: dict[str, int]
     status_codes: dict[str, int]

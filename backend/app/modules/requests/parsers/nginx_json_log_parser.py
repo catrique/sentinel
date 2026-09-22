@@ -38,27 +38,25 @@ class NginxJsonLogParser:
         return RequestEvent(
             timestamp=self._timestamp(payload['timestamp']),
             remote_addr=self._required_string(payload, 'remote_addr'),
-            forwarded_for=self._optional_string(payload.get('forwarded_for')),
-            host=self._required_string(payload, 'host'),
+            # The dedicated Nginx format intentionally omits forwarded headers,
+            # host, query strings, referer and user-agent.
+            forwarded_for=None,
+            host='',
             method=self._required_string(payload, 'method').upper(),
             uri=self._required_string(payload, 'uri'),
-            request_uri=self._optional_string(payload.get('request_uri')),
+            request_uri=None,
             status=status,
-            request_length=self._non_negative_int(payload, 'request_length'),
+            request_length=0,
             body_bytes_sent=self._non_negative_int(payload, 'body_bytes_sent'),
             request_time=self._non_negative_float(payload, 'request_time'),
-            upstream_connect_time=self._optional_upstream_time(
-                payload.get('upstream_connect_time')
-            ),
-            upstream_header_time=self._optional_upstream_time(
-                payload.get('upstream_header_time')
-            ),
+            upstream_connect_time=None,
+            upstream_header_time=None,
             upstream_response_time=self._optional_upstream_time(
                 payload.get('upstream_response_time')
             ),
             upstream_status=self._optional_string(payload.get('upstream_status')),
-            referer=self._optional_string(payload.get('referer')),
-            user_agent=self._optional_string(payload.get('user_agent')),
+            referer=None,
+            user_agent=None,
         )
 
     @staticmethod

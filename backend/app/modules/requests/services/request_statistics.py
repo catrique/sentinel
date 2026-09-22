@@ -16,10 +16,10 @@ BUCKET_SECONDS = {'second': 1, 'minute': 60, 'hour': 3_600}
 
 class RequestStatistics:
     @staticmethod
-    def percentile(values: Iterable[float], percentile: float) -> float:
+    def percentile(values: Iterable[float], percentile: float) -> float | None:
         ordered = sorted(values)
         if not ordered:
-            return 0.0
+            return None
         if len(ordered) == 1:
             return ordered[0]
         rank = (len(ordered) - 1) * percentile
@@ -31,24 +31,54 @@ class RequestStatistics:
         return ordered[lower] * (1 - weight) + ordered[upper] * weight
 
     @classmethod
-    def latency(cls, events: Iterable[RequestEvent]) -> dict[str, float]:
+    def latency(cls, events: Iterable[RequestEvent]) -> dict[str, float | None]:
         latencies = [event.request_time * 1_000 for event in events]
         if not latencies:
             return {
-                'average_ms': 0.0,
-                'p50_ms': 0.0,
-                'p90_ms': 0.0,
-                'p95_ms': 0.0,
-                'p99_ms': 0.0,
-                'max_ms': 0.0,
+                'average_ms': None,
+                'p50_ms': None,
+                'p90_ms': None,
+                'p95_ms': None,
+                'p99_ms': None,
+                'max_ms': None,
             }
+        p50 = cls.percentile(latencies, 0.50)
+        p90 = cls.percentile(latencies, 0.90)
+        p95 = cls.percentile(latencies, 0.95)
+        p99 = cls.percentile(latencies, 0.99)
+        assert p50 is not None and p90 is not None and p95 is not None and p99 is not None
         return {
             'average_ms': cls._rounded(sum(latencies) / len(latencies)),
-            'p50_ms': cls._rounded(cls.percentile(latencies, 0.50)),
-            'p90_ms': cls._rounded(cls.percentile(latencies, 0.90)),
-            'p95_ms': cls._rounded(cls.percentile(latencies, 0.95)),
-            'p99_ms': cls._rounded(cls.percentile(latencies, 0.99)),
+            'p50_ms': cls._rounded(p50),
+            'p90_ms': cls._rounded(p90),
+            'p95_ms': cls._rounded(p95),
+            'p99_ms': cls._rounded(p99),
             'max_ms': cls._rounded(max(latencies)),
+        }
+
+    @staticmethod
+    def unavailable_overview() -> dict:
+        return {
+            'requests': {
+                'today': None,
+                'last_hour': None,
+                'last_minute': None,
+                'last_second': None,
+            },
+            'unique_ips': None,
+            'error_rate_percent': None,
+            'latency': {
+                'average_ms': None,
+                'p50_ms': None,
+                'p90_ms': None,
+                'p95_ms': None,
+                'p99_ms': None,
+                'max_ms': None,
+            },
+            'status_groups': {},
+            'status_codes': {},
+            'top_ips': [],
+            'top_applications': [],
         }
 
     @classmethod

@@ -7,6 +7,7 @@ ApplicationStatus = Literal[
     'online', 'degraded', 'offline', 'not_monitored', 'unavailable'
 ]
 TrafficStatus = Literal['active', 'idle', 'unavailable']
+RequestTelemetryStatus = Literal['active', 'disabled', 'unavailable', 'not_configured']
 ProcessStatus = Literal['online', 'offline', 'errored', 'not_found', 'unavailable']
 
 
@@ -16,19 +17,21 @@ class ApplicationSummary(BaseModel):
     status: ApplicationStatus
     runtime_status: ApplicationStatus
     traffic_status: TrafficStatus
-    cpu_percent: float = Field(ge=0)
-    memory_bytes: int = Field(ge=0)
-    requests_today: int = Field(ge=0)
-    requests_last_hour: int = Field(ge=0)
-    average_ms: float = Field(ge=0)
-    p90_ms: float = Field(ge=0)
-    p95_ms: float = Field(ge=0)
-    p99_ms: float = Field(ge=0)
-    client_errors: int = Field(ge=0, serialization_alias='4xx')
-    server_errors: int = Field(ge=0, serialization_alias='5xx')
-    error_rate_percent: float = Field(ge=0, le=100)
+    request_telemetry_status: RequestTelemetryStatus
+    cpu_percent: float | None = Field(default=None, ge=0)
+    memory_bytes: int | None = Field(default=None, ge=0)
+    requests_today: int | None = Field(default=None, ge=0)
+    requests_last_hour: int | None = Field(default=None, ge=0)
+    average_ms: float | None = Field(default=None, ge=0)
+    p90_ms: float | None = Field(default=None, ge=0)
+    p95_ms: float | None = Field(default=None, ge=0)
+    p99_ms: float | None = Field(default=None, ge=0)
+    client_errors: int | None = Field(default=None, ge=0, serialization_alias='4xx')
+    server_errors: int | None = Field(default=None, ge=0, serialization_alias='5xx')
+    error_rate_percent: float | None = Field(default=None, ge=0, le=100)
+    restart_count: int = Field(ge=0)
     last_access_at: datetime | None
-    last_restart_at: datetime | None
+    last_start_at: datetime | None
     last_publication_at: datetime | None
 
 
@@ -40,24 +43,24 @@ class ApplicationProcess(BaseModel):
     name: str
     pid: int | None
     status: ProcessStatus
-    cpu_percent: float = Field(ge=0)
-    memory_bytes: int = Field(ge=0)
+    cpu_percent: float | None = Field(default=None, ge=0)
+    memory_bytes: int | None = Field(default=None, ge=0)
     uptime_seconds: int | None = Field(default=None, ge=0)
     restart_count: int = Field(ge=0)
-    last_restart_at: datetime | None
+    last_start_at: datetime | None
 
 
 class ApplicationLatency(BaseModel):
-    average_ms: float = Field(ge=0)
-    p90_ms: float = Field(ge=0)
-    p95_ms: float = Field(ge=0)
-    p99_ms: float = Field(ge=0)
+    average_ms: float | None = Field(default=None, ge=0)
+    p90_ms: float | None = Field(default=None, ge=0)
+    p95_ms: float | None = Field(default=None, ge=0)
+    p99_ms: float | None = Field(default=None, ge=0)
 
 
 class ApplicationErrors(BaseModel):
-    client_errors: int = Field(ge=0, serialization_alias='4xx')
-    server_errors: int = Field(ge=0, serialization_alias='5xx')
-    error_rate_percent: float = Field(ge=0, le=100)
+    client_errors: int | None = Field(default=None, ge=0, serialization_alias='4xx')
+    server_errors: int | None = Field(default=None, ge=0, serialization_alias='5xx')
+    error_rate_percent: float | None = Field(default=None, ge=0, le=100)
 
 
 class ApplicationEndpoint(BaseModel):
@@ -86,7 +89,6 @@ class ApplicationDetail(ApplicationSummary):
     process_manager: str | None
     processes: list[ApplicationProcess]
     uptime_seconds: int | None = Field(default=None, ge=0)
-    restart_count: int = Field(ge=0)
     latency: ApplicationLatency
     errors: ApplicationErrors
     endpoints: list[ApplicationEndpoint]

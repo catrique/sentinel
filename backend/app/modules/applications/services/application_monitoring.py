@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from app.modules.applications.entities.application import ApplicationDefinition
@@ -10,7 +11,12 @@ from app.modules.applications.queries.application_schema import (
     ApplicationProcess,
     ApplicationSummary,
     ApplicationStatus,
+    RequestTelemetryStatus,
     TrafficStatus,
+)
+from app.modules.applications.services.application_process_metrics_sampler import (
+    ApplicationProcessMetricsSampler,
+    ProcessMetricsSnapshot,
 )
 from app.modules.applications.services.application_registry import ApplicationRegistry
 from app.modules.applications.services.runtime.process_runtime import (
@@ -32,18 +38,21 @@ class ApplicationMonitoringService:
         self,
         registry: ApplicationRegistry,
         pm2_runtime: ProcessRuntime,
+        process_metrics_sampler: ApplicationProcessMetricsSampler,
         requests_repository: NginxAccessLogRepository,
     ) -> None:
         self.registry = registry
         self.pm2_runtime = pm2_runtime
+        self.process_metrics_sampler = process_metrics_sampler
         self.requests_repository = requests_repository
 
     def list_applications(self) -> list[ApplicationSummary]:
         applications = self.registry.list()
         runtime = self._runtime_snapshot(applications)
+        process_metrics = self.process_metrics_sampler.snapshot()
         requests = self.requests_repository.refresh()
         return [
-            self._summary(application, runtime, requests)
+            self._summary(application, runtime, process_metrics, requests)
             for application in applications
         ]
 
@@ -52,10 +61,19 @@ class ApplicationMonitoringService:
         if application is None:
             return None
         runtime = self._runtime_snapshot((application,))
+        process_metrics = self.process_metrics_sampler.snapshot()
         requests = self.requests_repository.refresh()
-        summary = self._summary(application, runtime, requests)
-        processes, manager = self._application_processes(application, runtime)
-        events = self._events_for(application.id, requests.events)
+        summary = self._summary(application, runtime, process_metrics, requests)
+        processes, manager = self._application_processes(
+            application,
+            runtime,
+            process_metrics,
+        )
+        events = (
+            self._events_for(application.id, requests.events)
+            if requests.telemetry_active
+            else ()
+        )
         endpoints = RequestStatistics.endpoint_statistics(
             events,
             period='24h',
@@ -86,7 +104,6 @@ class ApplicationMonitoringService:
             process_manager=manager,
             processes=[ApplicationProcess(**self._process_dict(item)) for item in processes],
             uptime_seconds=min(uptimes) if uptimes else None,
-            restart_count=sum(process.restart_count for process in processes),
             latency=ApplicationLatency(
                 average_ms=summary.average_ms,
                 p90_ms=summary.p90_ms,
@@ -110,35 +127,61 @@ class ApplicationMonitoringService:
         self,
         application: ApplicationDefinition,
         runtime: RuntimeSnapshot,
+        process_metrics: dict[int, ProcessMetricsSnapshot],
         requests: RepositorySnapshot,
     ) -> ApplicationSummary:
-        processes, _manager = self._application_processes(application, runtime)
+        processes, _manager = self._application_processes(
+            application,
+            runtime,
+            process_metrics,
+        )
         runtime_status = self._runtime_status(application, runtime, processes)
-        events = self._events_for(application.id, requests.events)
-        statistics = RequestStatistics.overview(events)
+        telemetry_status = self._request_telemetry_status(requests)
+        events = (
+            self._events_for(application.id, requests.events)
+            if requests.telemetry_active
+            else ()
+        )
+        statistics = (
+            RequestStatistics.overview(events)
+            if requests.telemetry_active
+            else RequestStatistics.unavailable_overview()
+        )
         latency = statistics['latency']
         status_groups = statistics['status_groups']
         last_access = max((event.timestamp for event in events), default=None)
+        cpu_values = [
+            process.cpu_percent
+            for process in processes
+            if process.cpu_percent is not None
+        ]
+        memory_values = [
+            process.memory_bytes
+            for process in processes
+            if process.memory_bytes is not None
+        ]
         return ApplicationSummary(
             id=application.id,
             name=application.name,
             status=runtime_status,
             runtime_status=runtime_status,
             traffic_status=self._traffic_status(requests, last_access),
-            cpu_percent=round(sum(process.cpu_percent for process in processes), 2),
-            memory_bytes=sum(process.memory_bytes for process in processes),
+            request_telemetry_status=telemetry_status,
+            cpu_percent=round(sum(cpu_values), 2) if cpu_values else None,
+            memory_bytes=sum(memory_values) if memory_values else None,
             requests_today=statistics['requests']['today'],
             requests_last_hour=statistics['requests']['last_hour'],
             average_ms=latency['average_ms'],
             p90_ms=latency['p90_ms'],
             p95_ms=latency['p95_ms'],
             p99_ms=latency['p99_ms'],
-            client_errors=status_groups['4xx'],
-            server_errors=status_groups['5xx'],
+            client_errors=status_groups.get('4xx'),
+            server_errors=status_groups.get('5xx'),
             error_rate_percent=statistics['error_rate_percent'],
+            restart_count=sum(process.restart_count for process in processes),
             last_access_at=last_access,
-            last_restart_at=max(
-                (process.last_restart_at for process in processes if process.last_restart_at),
+            last_start_at=max(
+                (process.last_start_at for process in processes if process.last_start_at),
                 default=None,
             ),
             last_publication_at=self._last_publication(application),
@@ -148,6 +191,7 @@ class ApplicationMonitoringService:
         self,
         application: ApplicationDefinition,
         runtime: RuntimeSnapshot,
+        process_metrics: dict[int, ProcessMetricsSnapshot],
     ) -> tuple[tuple[ProcessSnapshot, ...], str | None]:
         definition = application.runtime
         if definition is None:
@@ -160,8 +204,27 @@ class ApplicationMonitoringService:
         selected: list[ProcessSnapshot] = []
         for name in definition.process_names:
             matches = [process for process in runtime.processes if process.name == name]
-            selected.extend(matches or [self._missing_process(name, 'not_found')])
+            selected.extend(
+                self._with_process_metrics(process, process_metrics)
+                for process in matches
+            )
+            if not matches:
+                selected.append(self._missing_process(name, 'not_found'))
         return tuple(selected), runtime.manager
+
+    @staticmethod
+    def _with_process_metrics(
+        process: ProcessSnapshot,
+        metrics: dict[int, ProcessMetricsSnapshot],
+    ) -> ProcessSnapshot:
+        sampled = metrics.get(process.pid) if process.pid is not None else None
+        if process.status != 'online' or sampled is None:
+            return replace(process, cpu_percent=None, memory_bytes=None)
+        return replace(
+            process,
+            cpu_percent=sampled.cpu_percent,
+            memory_bytes=sampled.memory_bytes,
+        )
 
     @staticmethod
     def _runtime_status(
@@ -184,11 +247,24 @@ class ApplicationMonitoringService:
     def _traffic_status(
         requests: RepositorySnapshot, last_access: datetime | None
     ) -> TrafficStatus:
-        if requests.state in {'disabled', 'missing', 'inaccessible'}:
+        if not requests.telemetry_active:
             return 'unavailable'
         if last_access and last_access >= datetime.now(timezone.utc) - timedelta(hours=1):
             return 'active'
         return 'idle'
+
+    @staticmethod
+    def _request_telemetry_status(
+        requests: RepositorySnapshot,
+    ) -> RequestTelemetryStatus:
+        return {
+            'available': 'active',
+            'empty': 'active',
+            'disabled': 'disabled',
+            'not_configured': 'not_configured',
+            'missing': 'unavailable',
+            'inaccessible': 'unavailable',
+        }[requests.state]
 
     @staticmethod
     def _events_for(
@@ -198,7 +274,7 @@ class ApplicationMonitoringService:
 
     @staticmethod
     def _missing_process(name: str, status: ProcessStatus) -> ProcessSnapshot:
-        return ProcessSnapshot(name, None, status, 0, 0, None, 0, None)
+        return ProcessSnapshot(name, None, status, None, None, None, 0, None)
 
     def _runtime_snapshot(
         self, applications: tuple[ApplicationDefinition, ...]
@@ -234,7 +310,7 @@ class ApplicationMonitoringService:
             'memory_bytes': process.memory_bytes,
             'uptime_seconds': process.uptime_seconds,
             'restart_count': process.restart_count,
-            'last_restart_at': process.last_restart_at,
+            'last_start_at': process.last_start_at,
         }
 
     @staticmethod

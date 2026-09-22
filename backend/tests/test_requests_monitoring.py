@@ -15,6 +15,7 @@ from app.core.config import Settings, get_settings
 from app.core.security import hash_password
 from app.modules.requests.entities.request_event import RequestEvent
 from app.modules.requests.parsers.nginx_json_log_parser import NginxJsonLogParser
+from app.modules.requests.queries.common_schema import response_metadata
 from app.modules.requests.repositories.nginx_access_log_repository import (
     NginxAccessLogRepository,
 )
@@ -183,6 +184,14 @@ class NginxConfigurationExampleTests(unittest.TestCase):
             'access_log /var/log/nginx/sentinel-access.log sentinel_json;',
             config,
         )
+        for forbidden in (
+            '$request_uri',
+            '$http_authorization',
+            '$http_cookie',
+            '$http_referer',
+            '$http_user_agent',
+        ):
+            self.assertNotIn(forbidden, config)
 
 
 class RequestPathNormalizerTests(unittest.TestCase):
@@ -363,7 +372,12 @@ class NginxAccessLogRepositoryTests(unittest.TestCase):
         self.assertEqual(snapshot.events, ())
 
     def test_missing_file_has_controlled_state(self) -> None:
-        self.assertEqual(self.repository().refresh().state, 'missing')
+        snapshot = self.repository().refresh()
+        self.assertEqual(snapshot.state, 'missing')
+        metadata = response_metadata(snapshot)
+        self.assertEqual(metadata['telemetry_status'], 'unavailable')
+        self.assertFalse(metadata['source_exists'])
+        self.assertFalse(metadata['source_readable'])
 
     def test_permission_error_has_controlled_state(self) -> None:
         self.write_lines(log_line())

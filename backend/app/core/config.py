@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     nginx_enabled: bool = False
     nginx_access_log: Path | None = None
     nginx_max_events: int = Field(default=200_000, ge=1, le=1_000_000)
+    application_process_sample_interval_seconds: float = Field(
+        default=2,
+        ge=0.5,
+        le=60,
+    )
     mysql_enabled: bool = False
     mysql_host: str = '127.0.0.1'
     mysql_port: int = Field(default=3306, ge=1, le=65535)

@@ -7,12 +7,17 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+import psutil
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings, get_settings
 from app.core.security import hash_password
 from app.modules.applications.services.application_monitoring import (
     ApplicationMonitoringService,
+)
+from app.modules.applications.services.application_process_metrics_sampler import (
+    ApplicationProcessMetricsSampler,
+    ProcessMetricsSnapshot,
 )
 from app.modules.applications.services.application_registry import ApplicationRegistry
 from app.modules.applications.services.runtime.pm2_runtime import Pm2Runtime
@@ -34,11 +39,23 @@ class FakeRuntime(ProcessRuntime):
 
 
 class FakeRepository:
-    def __init__(self, events: tuple[RequestEvent, ...] = ()) -> None:
-        self.value = RepositorySnapshot(events, 'available', 0, False)
+    def __init__(
+        self,
+        events: tuple[RequestEvent, ...] = (),
+        state: str = 'available',
+    ) -> None:
+        self.value = RepositorySnapshot(events, state, 0, False)  # type: ignore[arg-type]
 
     def refresh(self) -> RepositorySnapshot:
         return self.value
+
+
+class FakeProcessMetricsSampler:
+    def __init__(self, metrics: dict[int, ProcessMetricsSnapshot] | None = None) -> None:
+        self.metrics = metrics or {}
+
+    def snapshot(self) -> dict[int, ProcessMetricsSnapshot]:
+        return dict(self.metrics)
 
 
 def event(application_id: str, *, status: int = 200) -> RequestEvent:
@@ -90,7 +107,74 @@ class Pm2RuntimeTests(unittest.TestCase):
         self.assertEqual(snapshot.availability, 'available')
         self.assertEqual((process.name, process.pid, process.status), ('example-api', 123, 'online'))
         self.assertEqual(process.restart_count, 2)
+        self.assertIsNone(process.cpu_percent)
+        self.assertIsNone(process.memory_bytes)
         self.assertNotIn('SECRET', repr(process))
+
+
+class ApplicationProcessMetricsSamplerTests(unittest.TestCase):
+    class FakeProcess:
+        def __init__(self, pid: int, cpu: float, memory: int, created_at: float) -> None:
+            self.pid = pid
+            self.cpu = cpu
+            self.memory = memory
+            self.created_at = created_at
+
+        def cpu_percent(self, interval=None) -> float:
+            return self.cpu
+
+        def memory_info(self):
+            return type('MemoryInfo', (), {'rss': self.memory})()
+
+        def create_time(self) -> float:
+            return self.created_at
+
+    def test_cpu_is_primed_then_sampled_and_pid_changes_reset_metrics(self) -> None:
+        runtime = FakeRuntime(
+            RuntimeSnapshot(
+                'pm2',
+                'available',
+                (ProcessSnapshot('api', 10, 'online', None, None, 10, 0, None),),
+            )
+        )
+        processes = {
+            10: self.FakeProcess(10, 7.5, 1_000, 100),
+            11: self.FakeProcess(11, 2.5, 2_000, 200),
+        }
+        sampler = ApplicationProcessMetricsSampler(
+            runtime,
+            process_factory=lambda pid: processes[pid],  # type: ignore[arg-type]
+        )
+
+        sampler.collect_once()
+        self.assertIsNone(sampler.snapshot()[10].cpu_percent)
+        self.assertEqual(sampler.snapshot()[10].memory_bytes, 1_000)
+        sampler.collect_once()
+        self.assertEqual(sampler.snapshot()[10].cpu_percent, 7.5)
+
+        runtime.value = RuntimeSnapshot(
+            'pm2',
+            'available',
+            (ProcessSnapshot('api', 11, 'online', None, None, 0, 1, None),),
+        )
+        sampler.collect_once()
+        self.assertNotIn(10, sampler.snapshot())
+        self.assertIsNone(sampler.snapshot()[11].cpu_percent)
+
+    def test_process_access_error_is_controlled(self) -> None:
+        runtime = FakeRuntime(
+            RuntimeSnapshot(
+                'pm2',
+                'available',
+                (ProcessSnapshot('api', 10, 'online', None, None, 0, 0, None),),
+            )
+        )
+        sampler = ApplicationProcessMetricsSampler(
+            runtime,
+            process_factory=lambda pid: (_ for _ in ()).throw(psutil.AccessDenied(pid)),
+        )
+        sampler.collect_once()
+        self.assertEqual(sampler.snapshot(), {})
 
 
 class ApplicationMonitoringServiceTests(unittest.TestCase):
@@ -110,21 +194,38 @@ class ApplicationMonitoringServiceTests(unittest.TestCase):
             }
         )
 
-    def service(self, processes=(), events=()) -> ApplicationMonitoringService:
+    def service(
+        self,
+        processes=(),
+        events=(),
+        *,
+        repository_state='available',
+    ) -> ApplicationMonitoringService:
+        metrics = {
+            process.pid: ProcessMetricsSnapshot(
+                process.pid,
+                process.cpu_percent,
+                process.memory_bytes,
+                None,
+            )
+            for process in processes
+            if process.pid is not None and process.status == 'online'
+        }
         return ApplicationMonitoringService(
             self.registry,
             FakeRuntime(RuntimeSnapshot('pm2', 'available', tuple(processes))),
-            FakeRepository(tuple(events)),  # type: ignore[arg-type]
+            FakeProcessMetricsSampler(metrics),  # type: ignore[arg-type]
+            FakeRepository(tuple(events), repository_state),  # type: ignore[arg-type]
         )
 
-    def test_multiple_processes_are_aggregated_and_partial_runtime_is_degraded(self) -> None:
+    def test_multiple_online_processes_are_aggregated(self) -> None:
         now = datetime.now(timezone.utc)
         processes = (
             ProcessSnapshot('example-api', 10, 'online', 1.5, 100, 60, 2, now),
-            ProcessSnapshot('example-worker', 11, 'offline', 0.5, 50, None, 3, now),
+            ProcessSnapshot('example-worker', 11, 'online', 0.5, 50, 30, 3, now),
         )
         item = self.service(processes).list_applications()[0]
-        self.assertEqual(item.runtime_status, 'degraded')
+        self.assertEqual(item.runtime_status, 'online')
         self.assertEqual(item.cpu_percent, 2)
         self.assertEqual(item.memory_bytes, 150)
 
@@ -138,6 +239,13 @@ class ApplicationMonitoringServiceTests(unittest.TestCase):
         self.assertEqual(detail.processes[1].status, 'not_found')
         self.assertEqual(detail.requests_today, 1)
         self.assertEqual(detail.server_errors, 0)
+
+    def test_missing_http_source_returns_null_metrics_instead_of_zeros(self) -> None:
+        item = self.service(repository_state='missing').list_applications()[0]
+        self.assertEqual(item.request_telemetry_status, 'unavailable')
+        self.assertIsNone(item.requests_today)
+        self.assertIsNone(item.p95_ms)
+        self.assertIsNone(item.error_rate_percent)
 
 
 class ApplicationsEndpointsTests(unittest.TestCase):

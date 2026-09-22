@@ -10,6 +10,9 @@ from app.api.error_handlers import register_error_handlers
 from app.api.router import router
 from app.core.config import PROJECT_ROOT, get_settings, load_apps_config
 from app.modules.applications.services.application_registry import ApplicationRegistry
+from app.modules.applications.services.application_process_metrics_sampler import (
+    ApplicationProcessMetricsSampler,
+)
 from app.modules.applications.services.runtime.pm2_runtime import Pm2Runtime
 from app.modules.database.collectors.mysql_metrics_collector import MysqlMetricsCollector
 from app.modules.database.services.mysql_client import MysqlClient
@@ -38,7 +41,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             log_path = PROJECT_ROOT / log_path
     app.state.apps_config = apps_config
     app.state.application_registry = ApplicationRegistry.from_config(apps_config)
-    app.state.pm2_runtime = Pm2Runtime()
+    pm2_runtime = Pm2Runtime()
+    app.state.pm2_runtime = pm2_runtime
+    process_metrics_sampler = ApplicationProcessMetricsSampler(
+        pm2_runtime,
+        interval_seconds=settings.application_process_sample_interval_seconds,
+    )
+    app.state.application_process_metrics_sampler = process_metrics_sampler
     app.state.nginx_access_log_repository = NginxAccessLogRepository(
         enabled=settings.nginx_enabled,
         log_path=log_path,
@@ -55,11 +64,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.mysql_metrics_sampler = mysql_sampler
     sampler.start()
+    process_metrics_sampler.start()
     mysql_sampler.start()
     try:
         yield
     finally:
         mysql_sampler.stop()
+        process_metrics_sampler.stop()
         sampler.stop()
 
 

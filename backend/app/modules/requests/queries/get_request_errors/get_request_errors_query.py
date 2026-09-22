@@ -40,10 +40,14 @@ class GetRequestErrorsQuery(BaseQuery[RequestErrorsResponse]):
         snapshot = self.repository.refresh()
         return RequestErrorsResponse(
             **response_metadata(snapshot),
-            items=RequestStatistics.errors(
-                snapshot.events,
-                period=self.period,
-                application_id=self.application_id,
-                limit=self.limit,
+            items=(
+                RequestStatistics.errors(
+                    snapshot.events,
+                    period=self.period,
+                    application_id=self.application_id,
+                    limit=self.limit,
+                )
+                if snapshot.telemetry_active
+                else []
             ),
         )

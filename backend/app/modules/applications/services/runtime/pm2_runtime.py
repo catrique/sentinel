@@ -82,9 +82,7 @@ class Pm2Runtime(ProcessRuntime):
     @classmethod
     def _parse_process(cls, item: dict[str, Any]) -> ProcessSnapshot | None:
         environment = item.get('pm2_env')
-        monitoring = item.get('monit')
         environment = environment if isinstance(environment, dict) else {}
-        monitoring = monitoring if isinstance(monitoring, dict) else {}
         name = item.get('name') or environment.get('name')
         if not isinstance(name, str) or not name.strip():
             return None
@@ -106,11 +104,13 @@ class Pm2Runtime(ProcessRuntime):
             name=name.strip(),
             pid=pid if pid and pid > 0 else None,
             status=normalized_status,
-            cpu_percent=max(0.0, cls._number(monitoring.get('cpu'))),
-            memory_bytes=max(0, cls._integer(monitoring.get('memory')) or 0),
+            # PM2 remains authoritative for lifecycle data. Resource usage is
+            # sampled from the real PID by ApplicationProcessMetricsSampler.
+            cpu_percent=None,
+            memory_bytes=None,
             uptime_seconds=uptime_seconds,
             restart_count=max(0, cls._integer(environment.get('restart_time')) or 0),
-            last_restart_at=started_at,
+            last_start_at=started_at,
         )
 
     @staticmethod
