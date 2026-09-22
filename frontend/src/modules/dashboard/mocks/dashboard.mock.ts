@@ -4,17 +4,6 @@ import type { DashboardSnapshot } from '../models/dashboard.model';
 export const dashboardMock: DashboardSnapshot = {
   summaries: [
     {
-      title: 'Banco de dados',
-      path: '/database',
-      value: '42',
-      unit: 'queries/s',
-      description: 'MySQL · instância principal',
-      rows: [
-        { label: 'Conexões ativas', value: '18 / 151', tone: 'neutral' },
-        { label: 'Disponibilidade', value: 'Online', tone: 'success' },
-      ],
-    },
-    {
       title: 'Segurança',
       path: '/security',
       value: '17',

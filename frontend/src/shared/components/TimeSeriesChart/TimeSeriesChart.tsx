@@ -27,7 +27,7 @@ export function TimeSeriesChart({ points, label, unit }: TimeSeriesChartProps) {
       <div className={styles.legend}>
         <span className={styles.dot} />
         {label}
-        <span className={styles.unit}>{unit} · simulado</span>
+        <span className={styles.unit}>{unit}</span>
       </div>
       <div className={styles.plot}>
         <div className={styles.axis}>
@@ -42,7 +42,7 @@ export function TimeSeriesChart({ points, label, unit }: TimeSeriesChartProps) {
           aria-labelledby={id}
         >
           <title id={id}>
-            {label}: série demonstrativa, mínimo{' '}
+            {label}: série observada, mínimo{' '}
             {Math.min(...points.map((point) => point.value))} e máximo{' '}
             {Math.max(...points.map((point) => point.value))} {unit}.
           </title>

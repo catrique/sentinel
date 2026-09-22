@@ -14,6 +14,8 @@ import { serverOverviewToDashboardMetrics } from '../../adapters/server-overview
 import { dashboardMock } from '../../mocks/dashboard.mock';
 import { useApplications } from '../../../applications/hooks/use-applications';
 import type { OverviewSummary } from '../../models/dashboard.model';
+import { useDatabaseOverview } from '../../../database/hooks/use-database-overview';
+import { formatRate } from '../../../database/helpers/database-format';
 import styles from './DashboardPage.module.css';
 
 export function DashboardPage() {
@@ -21,6 +23,8 @@ export function DashboardPage() {
   const { overview: requestsOverview, error: requestsError } =
     useRequestsOverview();
   const { applications, error: applicationsError } = useApplications();
+  const { overview: databaseOverview, error: databaseError } =
+    useDatabaseOverview();
 
   const applicationSummary: OverviewSummary = {
     title: 'Aplicações',
@@ -49,6 +53,48 @@ export function DashboardPage() {
           ? String(applications.filter((app) => app.status === 'offline').length)
           : '—',
         tone: 'danger',
+      },
+    ],
+  };
+  const databaseStatus = databaseOverview?.status;
+  const databaseStatusLabel = {
+    online: 'Online',
+    offline: 'Offline',
+    unavailable: 'Indisponível',
+    disabled: 'Não configurado',
+  }[databaseStatus ?? 'disabled'];
+  const databaseSummary: OverviewSummary = {
+    title: 'MySQL',
+    path: '/database',
+    value: databaseOverview ? formatRate(databaseOverview.queries.per_second) : '—',
+    unit: 'queries/s',
+    description: databaseError ?? databaseOverview?.message ?? 'Consultando monitoramento',
+    rows: [
+      {
+        label: 'Conexões',
+        value:
+          databaseOverview?.connections.current === null ||
+          databaseOverview?.connections.current === undefined
+            ? '—'
+            : `${databaseOverview.connections.current} / ${databaseOverview.connections.max ?? '—'}`,
+        tone: 'neutral',
+      },
+      {
+        label: 'CPU',
+        value: databaseOverview?.process
+          ? `${formatRate(databaseOverview.process.cpu_percent)}%`
+          : '—',
+        tone: 'neutral',
+      },
+      {
+        label: 'Status',
+        value: databaseStatusLabel,
+        tone:
+          databaseStatus === 'online'
+            ? 'success'
+            : databaseStatus === 'offline'
+              ? 'danger'
+              : 'neutral',
       },
     ],
   };
@@ -140,6 +186,7 @@ export function DashboardPage() {
       </Panel>
       <div className={styles.summaries}>
         <OverviewCard {...applicationSummary} />
+        <OverviewCard {...databaseSummary} />
         {dashboardMock.summaries.map((summary) => (
           <OverviewCard key={summary.path} {...summary} />
         ))}

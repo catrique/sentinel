@@ -38,6 +38,17 @@ class Settings(BaseSettings):
     nginx_enabled: bool = False
     nginx_access_log: Path | None = None
     nginx_max_events: int = Field(default=200_000, ge=1, le=1_000_000)
+    mysql_enabled: bool = False
+    mysql_host: str = '127.0.0.1'
+    mysql_port: int = Field(default=3306, ge=1, le=65535)
+    mysql_user: str = 'sentinel_monitor'
+    mysql_password: SecretStr = SecretStr('')
+    mysql_connect_timeout: int = Field(default=3, ge=1, le=30)
+    mysql_sample_interval_seconds: float = Field(default=5, ge=1, le=300)
+    mysql_process_names: Annotated[tuple[str, ...], NoDecode] = (
+        'mysqld',
+        'mariadbd',
+    )
     username: str
     password_hash: SecretStr = Field(min_length=1)
     secret_key: SecretStr = Field(min_length=32)
@@ -63,7 +74,7 @@ class Settings(BaseSettings):
         # strict=True rejects a mistyped CIDR instead of silently widening access.
         return tuple(ip_network(str(item).strip(), strict=True) for item in value)
 
-    @field_validator('allowed_origins', 'allowed_hosts', mode='before')
+    @field_validator('allowed_origins', 'allowed_hosts', 'mysql_process_names', mode='before')
     @classmethod
     def parse_string_lists(cls, value: Any) -> tuple[str, ...]:
         return parse_csv(value)

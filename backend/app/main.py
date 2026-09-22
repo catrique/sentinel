@@ -11,6 +11,10 @@ from app.api.router import router
 from app.core.config import PROJECT_ROOT, get_settings, load_apps_config
 from app.modules.applications.services.application_registry import ApplicationRegistry
 from app.modules.applications.services.runtime.pm2_runtime import Pm2Runtime
+from app.modules.database.collectors.mysql_metrics_collector import MysqlMetricsCollector
+from app.modules.database.services.mysql_client import MysqlClient
+from app.modules.database.services.mysql_metrics_sampler import MysqlMetricsSampler
+from app.modules.database.services.mysql_process_monitor import MysqlProcessMonitor
 from app.modules.requests.repositories.nginx_access_log_repository import (
     NginxAccessLogRepository,
 )
@@ -43,10 +47,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     sampler = SystemMetricsSampler(SystemMetricsCollector(settings))
     app.state.system_metrics_sampler = sampler
+    mysql_sampler = MysqlMetricsSampler(
+        settings,
+        MysqlClient(settings),
+        MysqlMetricsCollector(),
+        MysqlProcessMonitor(settings.mysql_process_names),
+    )
+    app.state.mysql_metrics_sampler = mysql_sampler
     sampler.start()
+    mysql_sampler.start()
     try:
         yield
     finally:
+        mysql_sampler.stop()
         sampler.stop()
 
 
