@@ -4,10 +4,10 @@ import { Subscription } from 'rxjs';
 import { requestErrorMessage } from '../helpers/request-error-message';
 import type {
   EndpointSort,
-  RequestFilters,
   RequestsBucket,
   RequestsPeriod,
 } from '../models/request.model';
+import { initialRequestFilters } from '../models/request.model';
 import type { EndpointStatistics } from '../queries/get-endpoint-statistics/get-endpoint-statistics.model';
 import type { RecentRequests } from '../queries/get-recent-requests/get-recent-requests.model';
 import type { RequestErrors } from '../queries/get-request-errors/get-request-errors.model';
@@ -20,10 +20,11 @@ interface RequestsPageData {
   endpoints: EndpointStatistics | null;
   errors: RequestErrors | null;
   error: string | null;
+  recentError: string | null;
 }
 
 type ResourceKey = 'timeseries' | 'recent' | 'endpoints' | 'errors';
-type RequestsPageState = Omit<RequestsPageData, 'error'> & {
+type RequestsPageState = Omit<RequestsPageData, 'error' | 'recentError'> & {
   failures: Partial<Record<ResourceKey, string>>;
 };
 
@@ -37,7 +38,6 @@ function withoutFailure(
 }
 
 export function useRequestsPageData(
-  filters: RequestFilters,
   period: RequestsPeriod,
   bucket: RequestsBucket,
   sort: EndpointSort,
@@ -74,20 +74,8 @@ export function useRequestsPageData(
       }),
     );
     subscriptions.add(
-      requestsMonitoringService.watchRecent(filters).subscribe({
-        next: (event) =>
-          event.kind === 'success'
-            ? setState((current) => ({
-                ...current,
-                recent: event.data,
-                failures: withoutFailure(current.failures, 'recent'),
-              }))
-            : onError('recent', event.error),
-      }),
-    );
-    subscriptions.add(
       requestsMonitoringService
-        .watchEndpoints(period, filters.applicationId, sort)
+        .watchEndpoints(period, '', sort)
         .subscribe({
           next: (event) =>
             event.kind === 'success'
@@ -101,7 +89,7 @@ export function useRequestsPageData(
     );
     subscriptions.add(
       requestsMonitoringService
-        .watchErrors(period, filters.applicationId)
+        .watchErrors(period, '')
         .subscribe({
           next: (event) =>
             event.kind === 'success'
@@ -115,13 +103,31 @@ export function useRequestsPageData(
     );
 
     return () => subscriptions.unsubscribe();
-  }, [bucket, filters, period, sort]);
+  }, [bucket, period, sort]);
+
+  // Local investigation controls must not restart polling or narrow the input sample.
+  useEffect(() => {
+    const subscription = requestsMonitoringService.watchRecent(initialRequestFilters).subscribe({
+      next: (event) => setState((current) => event.kind === 'success'
+        ? {
+            ...current,
+            recent: event.data,
+            failures: withoutFailure(current.failures, 'recent'),
+          }
+        : {
+            ...current,
+            failures: { ...current.failures, recent: requestErrorMessage(event.error) },
+          }),
+    });
+    return () => subscription.unsubscribe();
+  }, []);
 
   return {
     timeseries: state.timeseries,
     recent: state.recent,
     endpoints: state.endpoints,
     errors: state.errors,
-    error: Object.values(state.failures)[0] ?? null,
+    error: state.failures.timeseries ?? state.failures.endpoints ?? state.failures.errors ?? null,
+    recentError: state.failures.recent ?? null,
   };
 }

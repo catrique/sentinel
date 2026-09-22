@@ -1,0 +1,2 @@
+.status { display: inline-flex; font-family: var(--font-mono); }
+.label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

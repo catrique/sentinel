@@ -1,77 +1,79 @@
-import { DataTable } from '../../../../shared/components/DataTable/DataTable';
-import type { TableColumn } from '../../../../shared/components/DataTable/DataTable.types';
-import { HttpStatusBadge } from '../../../../shared/components/HttpStatusBadge/HttpStatusBadge';
+import { ArrowDown, ArrowUp, ArrowUpDown, Timer } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { StatusBadge } from '../../../../shared/components/StatusBadge/StatusBadge';
-import { formatMs } from '../../../../shared/utils/format';
+import { formatBytes } from '../../../../shared/formatters/format-bytes';
+import { SLOW_REQUEST_THRESHOLD_MS } from '../../helpers/filter-requests';
+import { formatRequestLatency, formatRequestTime, formatRequestTimestamp } from '../../helpers/format-request';
+import type { RequestSort, RequestSortField } from '../../models/request-explorer.model';
 import type { RecentRequest } from '../../queries/get-recent-requests/get-recent-requests.model';
+import { RequestStatusBadge } from '../RequestStatusBadge/RequestStatusBadge';
 import styles from './RequestTable.module.css';
 
-const columns: TableColumn<RecentRequest>[] = [
-  {
-    key: 'time',
-    label: 'Hora',
-    render: (row) => (
-      <code>
-        {new Intl.DateTimeFormat('pt-BR', { timeStyle: 'medium' }).format(
-          new Date(row.timestamp),
-        )}
-      </code>
-    ),
-  },
-  { key: 'app', label: 'Sistema', render: (row) => row.application },
-  { key: 'ip', label: 'IP', render: (row) => <code>{row.ip ?? '—'}</code> },
-  {
-    key: 'method',
-    label: 'Método',
-    render: (row) => (
-      <StatusBadge tone='neutral' dot={false}>
-        {row.method}
-      </StatusBadge>
-    ),
-  },
-  {
-    key: 'endpoint',
-    label: 'Endpoint',
-    render: (row) => <code className={styles.endpoint}>{row.path}</code>,
-  },
-  {
-    key: 'status',
-    label: 'Status',
-    render: (row) => <HttpStatusBadge status={row.status} />,
-  },
-  {
-    key: 'latency',
-    label: 'Latência',
-    numeric: true,
-    render: (row) => (
-      <span className={row.latency_ms >= 800 ? styles.slow : undefined}>
-        {formatMs(row.latency_ms)}
-      </span>
-    ),
-  },
-  {
-    key: 'upstream-latency',
-    label: 'Upstream',
-    numeric: true,
-    render: (row) =>
-      row.upstream_latency_ms === null
-        ? '—'
-        : formatMs(row.upstream_latency_ms),
-  },
+const columns: readonly { field: RequestSortField; label: string; numeric?: boolean }[] = [
+  { field: 'timestamp', label: 'Horário' },
+  { field: 'application', label: 'Sistema' },
+  { field: 'ip', label: 'IP' },
+  { field: 'method', label: 'Método' },
+  { field: 'path', label: 'Endpoint' },
+  { field: 'status', label: 'Status' },
+  { field: 'latency_ms', label: 'Latência', numeric: true },
+  { field: 'bytes_sent', label: 'Tamanho', numeric: true },
 ];
-export function RequestTable({
-  records,
-}: {
+
+interface RequestTableProps {
   records: readonly RecentRequest[];
-}) {
+  sort: RequestSort;
+  onSort: (field: RequestSortField) => void;
+  page: number;
+}
+
+export function RequestTable({ records, sort, onSort, page }: RequestTableProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [page, sort]);
+
   return (
-    <DataTable
-      columns={columns}
-      rows={records}
-      rowKey={(row) =>
-        `${row.timestamp}-${row.ip}-${row.method}-${row.path}-${row.status}`
-      }
-      caption='Requisições recentes coletadas do Nginx'
-    />
+    <div ref={scrollRef} className={styles.scroll} role='region' aria-label='Tabela de requisições recentes' tabIndex={0}>
+      <table className={styles.table}>
+        <caption>Requisições recentes. Ative os cabeçalhos para alternar a ordenação.</caption>
+        <thead>
+          <tr>
+            {columns.map((column) => {
+              const active = sort.field === column.field;
+              const ascending = active && sort.direction === 'asc';
+              const Icon = active ? (ascending ? ArrowUp : ArrowDown) : ArrowUpDown;
+              return (
+                <th key={column.field} scope='col' aria-sort={active ? (ascending ? 'ascending' : 'descending') : 'none'}
+                  className={column.numeric ? styles.numeric : undefined}>
+                  <button type='button' onClick={() => onSort(column.field)}
+                    aria-label={'Ordenar por ' + column.label + ' em ordem ' + (ascending ? 'decrescente' : 'crescente')}>
+                    {column.label}<Icon size={13} aria-hidden='true' />
+                  </button>
+                </th>
+              );
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {records.map((row, index) => (
+            <tr key={[row.timestamp, row.ip, row.method, row.path, row.status, index].join('|')}>
+              <td><time dateTime={row.timestamp} title={formatRequestTimestamp(row.timestamp)}>{formatRequestTime(row.timestamp)}</time></td>
+              <td><span className={styles.application} title={row.application}>{row.application}</span></td>
+              <td><code>{row.ip ?? '—'}</code></td>
+              <td><StatusBadge tone='neutral' dot={false}>{row.method}</StatusBadge></td>
+              <td><code className={styles.endpoint} title={row.path}>{row.path}</code></td>
+              <td><RequestStatusBadge status={row.status} /></td>
+              <td className={styles.numeric}>
+                <span className={styles.latency + ' ' + (row.latency_ms > 1000 ? styles.slow : row.latency_ms >= 300 ? styles.attention : '')}
+                  title={'Latência: ' + row.latency_ms + ' ms · Upstream: ' + (row.upstream_latency_ms === null ? 'indisponível' : formatRequestLatency(row.upstream_latency_ms))}>
+                  {row.latency_ms >= SLOW_REQUEST_THRESHOLD_MS && <Timer size={12} aria-label='Requisição lenta' />}
+                  {formatRequestLatency(row.latency_ms)}
+                </span>
+              </td>
+              <td className={styles.numeric} title={row.bytes_sent + ' bytes'}>{formatBytes(row.bytes_sent)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

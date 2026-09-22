@@ -9,17 +9,15 @@ import { StatusBadge } from '../../../../shared/components/StatusBadge/StatusBad
 import { formatDateTime } from '../../../../shared/formatters/format-date-time';
 import { formatNumber } from '../../../../shared/utils/format';
 import { EndpointStatisticsTable } from '../../components/EndpointStatisticsTable/EndpointStatisticsTable';
-import { RequestFilters } from '../../components/RequestFilters/RequestFilters';
+import { RequestExplorer } from '../../components/RequestExplorer/RequestExplorer';
 import { RequestErrorsTable } from '../../components/RequestErrorsTable/RequestErrorsTable';
-import { RequestTable } from '../../components/RequestTable/RequestTable';
 import { RequestTrafficChart } from '../../components/RequestTrafficChart/RequestTrafficChart';
 import { StatusDistribution } from '../../components/StatusDistribution/StatusDistribution';
 import { TopRequestSources } from '../../components/TopRequestSources/TopRequestSources';
-import { useDebouncedValue } from '../../hooks/use-debounced-value';
+import { useFilteredRequests } from '../../hooks/use-filtered-requests';
 import { useRequestsOverview } from '../../hooks/use-requests-overview';
 import { useRequestsPageData } from '../../hooks/use-requests-page-data';
 import {
-  initialRequestFilters,
   type EndpointSort,
   type RequestsBucket,
   type RequestsPeriod,
@@ -33,18 +31,16 @@ function bucketForPeriod(period: RequestsPeriod): RequestsBucket {
 }
 
 export function RequestsPage() {
-  const [filters, setFilters] = useState(initialRequestFilters);
   const [period, setPeriod] = useState<RequestsPeriod>('1h');
   const [sort, setSort] = useState<EndpointSort>('requests');
-  const debouncedFilters = useDebouncedValue(filters, 350);
   const { overview, error: overviewError } = useRequestsOverview();
-  const { timeseries, recent, endpoints, errors, error: dataError } =
+  const { timeseries, recent, endpoints, errors, error: dataError, recentError } =
     useRequestsPageData(
-      debouncedFilters,
       period,
       bucketForPeriod(period),
       sort,
     );
+  const explorer = useFilteredRequests(recent?.items);
 
   if (!overview) {
     return (
@@ -58,7 +54,7 @@ export function RequestsPage() {
       >
         {overviewError ? (
           <EmptyState
-            title='Coleta de requisições indisponível'
+            title='Telemetria HTTP indisponível'
             description={overviewError}
           />
         ) : (
@@ -79,26 +75,13 @@ export function RequestsPage() {
         }}
       >
         <EmptyState
-          title='Coleta de requisições indisponível'
+          title='Telemetria HTTP indisponível'
           description={overview.availability.message}
         />
       </PageContainer>
     );
   }
 
-  const applicationOptions = new Map<string, string>();
-  overview.top_applications.forEach((application) => {
-    if (application.application_id)
-      applicationOptions.set(
-        application.application_id,
-        application.application_name,
-      );
-  });
-  recent?.items.forEach((item) => {
-    if (item.application_id)
-      applicationOptions.set(item.application_id, item.application);
-  });
-  const applications = [...applicationOptions].map(([id, name]) => ({ id, name }));
   const requestMetrics = [
     { label: 'Requests hoje', value: formatNumber(overview.requests.today), description: 'Volume desde 00:00 no horário local do servidor' },
     { label: 'Última hora', value: formatNumber(overview.requests.last_hour), description: 'Janela móvel de 60 minutos' },
@@ -198,24 +181,7 @@ export function RequestsPage() {
         ips={overview.top_ips}
         applications={overview.top_applications}
       />
-      <RequestFilters
-        value={filters}
-        onChange={setFilters}
-        onReset={() => setFilters(initialRequestFilters)}
-        applications={applications}
-      />
-      <section className={styles.results}>
-        <SectionHeader
-          title='Últimos acessos'
-          description='Filtros processados diretamente pela API'
-          action={<span>{recent?.items.length ?? 0} registros</span>}
-        />
-        {recent ? (
-          <RequestTable records={recent.items} />
-        ) : (
-          <LoadingState message='Carregando acessos recentes...' />
-        )}
-      </section>
+      <RequestExplorer recent={recent} error={recentError} explorer={explorer} />
       <section className={styles.results}>
         <SectionHeader
           title='Endpoints'

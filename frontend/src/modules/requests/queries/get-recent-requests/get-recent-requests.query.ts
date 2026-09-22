@@ -3,12 +3,13 @@ import type { Observable } from 'rxjs';
 import type { IQuery } from '../../../../shared/networking/queries/query.interface';
 import type { QueriesHandlerService } from '../../../../shared/networking/queries/queries-handler.service';
 import type { RequestFilters } from '../../models/request.model';
+import { RECENT_REQUEST_LIMIT } from '../../models/request-explorer.model';
 import type { RecentRequests } from './get-recent-requests.model';
 
 export class GetRecentRequestsQuery implements IQuery<RecentRequests> {
   constructor(
     private readonly filters: RequestFilters,
-    private readonly limit = 20,
+    private readonly limit = RECENT_REQUEST_LIMIT,
   ) {}
 
   execute(handler: QueriesHandlerService): Observable<RecentRequests> {
