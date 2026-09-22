@@ -78,7 +78,7 @@ class DatabaseTimeseriesResponse(BaseModel):
 
 class DatabaseSchemaItem(BaseModel):
     schema_name: str = Field(validation_alias='schema', serialization_alias='schema')
-    size_bytes: int = Field(ge=0)
+    size_bytes: int | None = Field(default=None, ge=0)
     tables: int = Field(ge=0)
 
 
@@ -92,10 +92,10 @@ class DatabaseTableItem(BaseModel):
     schema_name: str = Field(validation_alias='schema', serialization_alias='schema')
     table: str
     engine: str | None
-    rows_estimate: int = Field(ge=0)
-    data_bytes: int = Field(ge=0)
-    index_bytes: int = Field(ge=0)
-    total_bytes: int = Field(ge=0)
+    rows_estimate: int | None = Field(default=None, ge=0)
+    data_bytes: int | None = Field(default=None, ge=0)
+    index_bytes: int | None = Field(default=None, ge=0)
+    total_bytes: int | None = Field(default=None, ge=0)
 
 
 class DatabaseTablesResponse(BaseModel):

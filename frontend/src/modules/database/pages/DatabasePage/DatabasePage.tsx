@@ -43,14 +43,14 @@ export function DatabasePage() {
   }
 
   const status = statusPresentation[overview.status];
-  const queryPoints = (timeseries?.items ?? []).map((point) => ({
+  const queryPoints = (timeseries?.items ?? []).flatMap((point) => point.queries_per_second === null ? [] : [{
     label: chartTime.format(new Date(point.timestamp)),
-    value: point.queries_per_second ?? 0,
-  }));
-  const connectionPoints = (timeseries?.items ?? []).map((point) => ({
+    value: point.queries_per_second,
+  }]);
+  const connectionPoints = (timeseries?.items ?? []).flatMap((point) => point.connections === null ? [] : [{
     label: chartTime.format(new Date(point.timestamp)),
-    value: point.connections ?? 0,
-  }));
+    value: point.connections,
+  }]);
 
   return (
     <PageContainer title='Banco de dados' description='Capacidade, desempenho e atividade da camada de dados.'>
@@ -73,15 +73,15 @@ export function DatabasePage() {
             { label: 'Conexões', value: overview.connections.current === null ? '—' : formatNumber(overview.connections.current), unit: overview.connections.max === null ? undefined : `/ ${formatNumber(overview.connections.max)}`, description: overview.connections.usage_percent === null ? 'Capacidade indisponível' : `${overview.connections.usage_percent}% da capacidade`, progress: overview.connections.usage_percent ?? undefined },
             { label: 'CPU', value: overview.process ? formatRate(overview.process.cpu_percent) : '—', unit: overview.process ? '%' : undefined, description: overview.process ? `${overview.process.name} · PID ${overview.process.pid}` : 'Processo não identificado' },
             { label: 'RAM', value: overview.process ? formatBytes(overview.process.memory_bytes) : '—', description: 'Memória residente do processo' },
-            { label: 'Slow Queries', value: overview.queries.slow_queries_total === null ? '—' : formatNumber(overview.queries.slow_queries_total), description: 'Contador global acumulado', tone: (overview.queries.slow_queries_total ?? 0) > 0 ? 'warning' : 'success' },
+            { label: 'Slow Queries', value: overview.queries.slow_queries_total === null ? '—' : formatNumber(overview.queries.slow_queries_total), description: 'Contador global acumulado', tone: overview.queries.slow_queries_total === null ? undefined : overview.queries.slow_queries_total > 0 ? 'warning' : 'success' },
           ]} />
 
           <div className={styles.charts}>
             <Panel title='Queries por segundo' description='Janela recente em memória'>
-              {queryPoints.length ? <TimeSeriesChart points={queryPoints} label='Queries por segundo' unit='queries/s' /> : <EmptyState title='Aguardando amostras' description='A série será preenchida pelo sampler.' />}
+              {queryPoints.length ? <TimeSeriesChart points={queryPoints} label='Queries por segundo' unit='queries/s' /> : <EmptyState title='Taxa indisponível' description='São necessárias duas amostras válidas do contador.' />}
             </Panel>
             <Panel title='Conexões' description='Conexões abertas na janela recente'>
-              {connectionPoints.length ? <TimeSeriesChart points={connectionPoints} label='Conexões' unit='conexões' /> : <EmptyState title='Aguardando amostras' description='A série será preenchida pelo sampler.' />}
+              {connectionPoints.length ? <TimeSeriesChart points={connectionPoints} label='Conexões' unit='conexões' /> : <EmptyState title='Conexões indisponíveis' description='Aguardando amostras válidas do contador de conexões.' />}
             </Panel>
           </div>
 

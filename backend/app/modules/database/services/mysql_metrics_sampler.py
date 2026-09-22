@@ -43,7 +43,7 @@ class MysqlMetricsSampler:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._history = deque(maxlen=HISTORY_SIZE)
-        self._previous_counters: dict[str, int] | None = None
+        self._previous_counters: dict[str, int | None] | None = None
         self._previous_sample_time: float | None = None
         self._last_catalog_time: float | None = None
         self._schemas: tuple[dict, ...] | None = None
@@ -78,6 +78,8 @@ class MysqlMetricsSampler:
         self._thread = None
 
     def sample_once(self) -> None:
+        if not self._enabled:
+            return
         now = time.monotonic()
         include_catalog = (
             self._last_catalog_time is None
@@ -85,7 +87,11 @@ class MysqlMetricsSampler:
         )
         try:
             raw = self._client.collect(include_catalog=include_catalog)
-            process = self._process_monitor.collect()
+            try:
+                process = self._process_monitor.collect()
+            except Exception:
+                logger.warning('Métricas do processo MySQL indisponíveis nesta amostra.')
+                process = None
             elapsed = (
                 now - self._previous_sample_time
                 if self._previous_sample_time is not None
@@ -98,15 +104,11 @@ class MysqlMetricsSampler:
                 process=process,
             )
         except MysqlClientError as error:
-            with self._lock:
-                self._overview = self._empty_overview(error.status, error.safe_message)
+            self._record_failure(error.status, error.safe_message)
             return
         except Exception:
             logger.warning('Falha isolada ao coletar métricas MySQL.')
-            with self._lock:
-                self._overview = self._empty_overview(
-                    'unavailable', 'Falha interna ao coletar métricas MySQL.'
-                )
+            self._record_failure('unavailable', 'Falha interna ao coletar métricas MySQL.')
             return
 
         with self._lock:
@@ -118,10 +120,17 @@ class MysqlMetricsSampler:
             self._processes_message = raw.processes_message
             if include_catalog:
                 self._last_catalog_time = now
-                if raw.schemas is not None:
-                    self._schemas = raw.schemas
-                if raw.tables is not None:
-                    self._tables = raw.tables
+                self._schemas = raw.schemas
+                self._tables = raw.tables
+
+    def _record_failure(self, status: str, message: str) -> None:
+        with self._lock:
+            self._overview = self._empty_overview(status, message)
+            self._schemas = self._tables = self._processes = None
+            self._processes_message = message
+            self._last_catalog_time = None
+            self._previous_counters = None
+            self._previous_sample_time = None
 
     def get_overview(self) -> DatabaseOverviewResponse:
         with self._lock:
@@ -175,9 +184,13 @@ class MysqlMetricsSampler:
     def _section_state(self, value, label: str):
         if not self._enabled:
             return 'disabled', 'Monitoramento do MySQL não configurado.'
+        if self._overview.status != 'online':
+            return 'unavailable', self._overview.message
         if value is None:
-            return 'unavailable', f'{label} indisponível para este usuário.'
-        return 'available', f'{label} atualizado pelo sampler.'
+            return 'unavailable', f'{label} indisponível por permissão ou suporte do servidor.'
+        if not value:
+            return 'unavailable', f'{label} sem objetos visíveis; não é possível afirmar que esteja vazio.'
+        return 'available', f'{label} restrito aos objetos visíveis ao usuário de monitoramento.'
 
     @staticmethod
     def _empty_overview(status: str, message: str) -> DatabaseOverviewResponse:

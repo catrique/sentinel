@@ -32,11 +32,18 @@ SENSITIVE_SQL = re.compile(
     r'\b(password|passwd|identified\s+by|token|secret|authorization|credential)\b',
     re.IGNORECASE,
 )
-STRING_LITERAL = re.compile(r"'(?:''|\\.|[^'])*'|\"(?:\"\"|\\.|[^\"])*\"")
-NUMBER_LITERAL = re.compile(r'(?<![\w.])\d+(?:\.\d+)?(?![\w.])')
+NUMBER_LITERAL = re.compile(r'(?<![\w.])\d+(?:\.\d+)?(?:e[+-]?\d+)?(?![\w.])', re.IGNORECASE)
 WHITESPACE = re.compile(r'\s+')
-SQL_COMMENTS = re.compile(r'/\*.*?\*/|--[^\r\n]*|#[^\r\n]*', re.DOTALL)
+# Tokenize comments and quoted values together: a comment marker inside a
+# literal must never leave part of that literal exposed. Hide unfinished tokens
+# too, since the server may truncate the statement before returning it.
+SQL_PRIVATE_TOKENS = re.compile(
+    r"'(?:''|\\.|[^'\\])*(?:'|\Z)|\"(?:\"\"|\\.|[^\"\\])*(?:\"|\Z)"
+    r'|`(?:``|[^`])*(?:`|\Z)|/\*.*?(?:\*/|\Z)|--[^\r\n]*|#[^\r\n]*',
+    re.DOTALL,
+)
 HEX_LITERAL = re.compile(r'\b0x[0-9a-f]+\b', re.IGNORECASE)
+CONNECTION_ERROR_CODES = {1927, 2002, 2003, 2006, 2013, 2055, 4031}
 
 
 class MysqlClientError(Exception):
@@ -111,91 +118,108 @@ class MysqlClient:
                     )
         except MysqlClientError:
             raise
-        except pymysql.MySQLError:
+        except (OSError, pymysql.MySQLError) as error:
+            self._raise_if_disconnected(error)
             raise MysqlClientError(
-                'unavailable', 'Métricas básicas do MySQL não estão acessíveis.'
+                'unavailable', 'Não foi possível iniciar a coleta MySQL.'
             ) from None
 
-    @staticmethod
-    def _name_value_rows(cursor, sql: str, names: tuple[str, ...]) -> dict[str, str]:
-        cursor.execute(sql, names)
+    def _name_value_rows(self, cursor, sql: str, names: tuple[str, ...]) -> dict[str, str]:
+        rows = self._fetch_rows(cursor, sql, names)
         return {
             str(row['Variable_name']): str(row['Value'])
-            for row in cursor.fetchall()
+            for row in rows or ()
         }
 
-    def _schemas(self, cursor) -> tuple[dict, ...] | None:
+    @staticmethod
+    def _raise_if_disconnected(error: Exception) -> None:
+        code = error.args[0] if error.args else None
+        if isinstance(error, (OSError, pymysql.err.InterfaceError)) or code in CONNECTION_ERROR_CODES:
+            raise MysqlClientError(
+                'offline', 'A conexão com o servidor MySQL foi interrompida.'
+            ) from None
+
+    def _fetch_rows(self, cursor, sql: str, parameters: tuple = ()) -> tuple[dict, ...] | None:
         try:
-            cursor.execute(
-                """
-                SELECT TABLE_SCHEMA AS `schema`,
-                       COUNT(*) AS tables,
-                       COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) AS size_bytes
-                FROM information_schema.TABLES
-                WHERE TABLE_SCHEMA NOT IN (%s, %s, %s, %s)
-                GROUP BY TABLE_SCHEMA
-                ORDER BY size_bytes DESC
-                """,
-                INTERNAL_SCHEMAS,
-            )
-            return self.filter_internal_schemas(cursor.fetchall())
-        except pymysql.MySQLError:
+            cursor.execute(sql, parameters)
+            return tuple(cursor.fetchall())
+        except (OSError, pymysql.MySQLError) as error:
+            self._raise_if_disconnected(error)
+            # Permission/unsupported-query errors affect only this section.
+            # Never expose the driver's message, SQL, or connection credentials.
             return None
+
+    def _schemas(self, cursor) -> tuple[dict, ...] | None:
+        rows = self._fetch_rows(
+            cursor,
+            """
+            SELECT TABLE_SCHEMA AS `schema`,
+                   COUNT(*) AS tables,
+                   CASE WHEN COUNT(DATA_LENGTH + INDEX_LENGTH) = COUNT(*)
+                        THEN SUM(DATA_LENGTH + INDEX_LENGTH) END AS size_bytes
+            FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA NOT IN (%s, %s, %s, %s)
+            GROUP BY TABLE_SCHEMA
+            ORDER BY size_bytes DESC
+            """,
+            INTERNAL_SCHEMAS,
+        )
+        return self.filter_internal_schemas(rows) if rows is not None else None
 
     def _tables(self, cursor) -> tuple[dict, ...] | None:
-        try:
-            cursor.execute(
-                """
-                SELECT TABLE_SCHEMA AS `schema`, TABLE_NAME AS `table`, ENGINE AS engine,
-                       COALESCE(TABLE_ROWS, 0) AS rows_estimate,
-                       COALESCE(DATA_LENGTH, 0) AS data_bytes,
-                       COALESCE(INDEX_LENGTH, 0) AS index_bytes,
-                       COALESCE(DATA_LENGTH + INDEX_LENGTH, 0) AS total_bytes
-                FROM information_schema.TABLES
-                WHERE TABLE_SCHEMA NOT IN (%s, %s, %s, %s)
-                ORDER BY total_bytes DESC
-                """,
-                INTERNAL_SCHEMAS,
-            )
-            return tuple(self._normalize_table(row) for row in cursor.fetchall())
-        except pymysql.MySQLError:
-            return None
+        rows = self._fetch_rows(
+            cursor,
+            """
+            SELECT TABLE_SCHEMA AS `schema`, TABLE_NAME AS `table`, ENGINE AS engine,
+                   TABLE_ROWS AS rows_estimate,
+                   DATA_LENGTH AS data_bytes,
+                   INDEX_LENGTH AS index_bytes,
+                   DATA_LENGTH + INDEX_LENGTH AS total_bytes
+            FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA NOT IN (%s, %s, %s, %s)
+            ORDER BY total_bytes DESC
+            """,
+            INTERNAL_SCHEMAS,
+        )
+        return tuple(self._normalize_table(row) for row in rows) if rows is not None else None
 
     def _processes(self, cursor) -> tuple[tuple[dict, ...] | None, str]:
-        try:
-            cursor.execute('SHOW FULL PROCESSLIST')
-            items = []
-            for row in cursor.fetchall():
-                command = str(row.get('Command') or '')
-                query = row.get('Info')
-                if command.casefold() == 'sleep' or (
-                    isinstance(query, str)
-                    and query.strip().upper().startswith('SHOW FULL PROCESSLIST')
-                ):
-                    continue
-                items.append(
-                    {
-                        'id': self._integer(row.get('Id')),
-                        'user': str(row.get('User') or ''),
-                        'database': self._optional_text(row.get('db')),
-                        'command': command,
-                        'running_seconds': self._integer(row.get('Time')),
-                        'state': self._optional_text(row.get('State')),
-                        'query_preview': self.sanitize_query(query),
-                    }
-                )
-            return tuple(items), 'Queries em execução acessíveis.'
-        except pymysql.MySQLError:
-            return None, 'O usuário de monitoramento não pode consultar processos.'
+        rows = self._fetch_rows(cursor, 'SHOW FULL PROCESSLIST')
+        if rows is None:
+            return None, 'Processos indisponíveis por permissão ou suporte do servidor.'
+        items = []
+        for row in rows:
+            command = str(row.get('Command') or '')
+            query = row.get('Info')
+            if command.casefold() == 'sleep' or (
+                isinstance(query, str)
+                and query.strip().upper().startswith('SHOW FULL PROCESSLIST')
+            ):
+                continue
+            items.append(
+                {
+                    'id': self._integer(row.get('Id')),
+                    'user': str(row.get('User') or ''),
+                    'database': self._optional_text(row.get('db')),
+                    'command': command,
+                    'running_seconds': self._integer(row.get('Time')),
+                    'state': self._optional_text(row.get('State')),
+                    'query_preview': self.sanitize_query(query),
+                }
+            )
+        return tuple(items), 'Queries em execução acessíveis.'
 
     @staticmethod
     def sanitize_query(value: Any, max_length: int = 240) -> str | None:
         if not isinstance(value, str) or not value.strip():
             return None
-        normalized = WHITESPACE.sub(' ', SQL_COMMENTS.sub(' ', value)).strip()
-        if SENSITIVE_SQL.search(normalized):
+        # Backslash escapes depend on sql_mode; hide ambiguous statements.
+        if '\\' in value or SENSITIVE_SQL.search(value):
             return '[conteúdo sensível ocultado]'
-        normalized = STRING_LITERAL.sub('?', normalized)
+        normalized = SQL_PRIVATE_TOKENS.sub(
+            lambda match: '?' if match[0][0] in "'\"`" else ' ', value
+        )
+        normalized = WHITESPACE.sub(' ', normalized).strip()
         normalized = HEX_LITERAL.sub('?', normalized)
         normalized = NUMBER_LITERAL.sub('?', normalized)
         return normalized[:max_length]
@@ -214,7 +238,7 @@ class MysqlClient:
         return {
             'schema': str(row.get('schema') or ''),
             'tables': MysqlClient._integer(row.get('tables')),
-            'size_bytes': MysqlClient._integer(row.get('size_bytes')),
+            'size_bytes': MysqlClient._optional_integer(row.get('size_bytes')),
         }
 
     @staticmethod
@@ -223,18 +247,22 @@ class MysqlClient:
             'schema': str(row.get('schema') or ''),
             'table': str(row.get('table') or ''),
             'engine': MysqlClient._optional_text(row.get('engine')),
-            'rows_estimate': MysqlClient._integer(row.get('rows_estimate')),
-            'data_bytes': MysqlClient._integer(row.get('data_bytes')),
-            'index_bytes': MysqlClient._integer(row.get('index_bytes')),
-            'total_bytes': MysqlClient._integer(row.get('total_bytes')),
+            'rows_estimate': MysqlClient._optional_integer(row.get('rows_estimate')),
+            'data_bytes': MysqlClient._optional_integer(row.get('data_bytes')),
+            'index_bytes': MysqlClient._optional_integer(row.get('index_bytes')),
+            'total_bytes': MysqlClient._optional_integer(row.get('total_bytes')),
         }
 
     @staticmethod
     def _integer(value: Any) -> int:
+        return MysqlClient._optional_integer(value) or 0
+
+    @staticmethod
+    def _optional_integer(value: Any) -> int | None:
         try:
-            return max(0, int(value or 0))
+            return max(0, int(value))
         except (TypeError, ValueError, OverflowError):
-            return 0
+            return None
 
     @staticmethod
     def _optional_text(value: Any) -> str | None:

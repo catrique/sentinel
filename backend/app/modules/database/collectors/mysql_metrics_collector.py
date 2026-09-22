@@ -30,12 +30,12 @@ class MysqlMetricsCollector:
         self,
         raw: MysqlRawSample,
         *,
-        previous_counters: Mapping[str, int] | None,
+        previous_counters: Mapping[str, int | None] | None,
         elapsed_seconds: float | None,
         process: MysqlProcessMetrics | None,
-    ) -> tuple[DatabaseOverviewResponse, dict[str, int], DatabaseTimeseriesPoint]:
+    ) -> tuple[DatabaseOverviewResponse, dict[str, int | None], DatabaseTimeseriesPoint]:
         sampled_at = datetime.now(timezone.utc)
-        counters = {name: self._integer(raw.status.get(name)) for name in RATE_COUNTERS}
+        counters = {name: self._optional_integer(raw.status.get(name)) for name in RATE_COUNTERS}
         rates = {
             name: self.counter_rate(
                 counters[name],
@@ -49,23 +49,27 @@ class MysqlMetricsCollector:
             if raw.status.get('Questions') is not None
             else rates['Queries']
         )
-        current = self._integer(raw.status.get('Threads_connected'))
-        running = self._integer(raw.status.get('Threads_running'))
-        maximum = self._integer(raw.variables.get('max_connections'))
+        current = self._optional_integer(raw.status.get('Threads_connected'))
+        running = self._optional_integer(raw.status.get('Threads_running'))
+        maximum = self._optional_integer(raw.variables.get('max_connections'))
         overview = DatabaseOverviewResponse(
             status='online',
-            message='Monitoramento MySQL operando.',
+            message=(
+                'Monitoramento MySQL operando.'
+                if raw.status and raw.variables
+                else 'Conexão MySQL ativa; métricas globais parcialmente indisponíveis.'
+            ),
             sampled_at=sampled_at,
             server=MysqlServerMetrics(
                 version=raw.variables.get('version'),
-                uptime_seconds=self._integer(raw.status.get('Uptime')),
+                uptime_seconds=self._optional_integer(raw.status.get('Uptime')),
             ),
             connections=MysqlConnectionMetrics(
                 current=current,
                 running=running,
                 max=maximum,
                 usage_percent=self.connection_usage_percent(current, maximum),
-                aborted=self._integer(raw.status.get('Aborted_connects')),
+                aborted=self._optional_integer(raw.status.get('Aborted_connects')),
             ),
             queries=MysqlQueryMetrics(
                 per_second=queries_per_second,
@@ -73,7 +77,7 @@ class MysqlMetricsCollector:
                 inserts_per_second=rates['Com_insert'],
                 updates_per_second=rates['Com_update'],
                 deletes_per_second=rates['Com_delete'],
-                slow_queries_total=self._integer(raw.status.get('Slow_queries')),
+                slow_queries_total=self._optional_integer(raw.status.get('Slow_queries')),
             ),
             network=MysqlNetworkMetrics(
                 received_bytes_per_second=rates['Bytes_received'],
@@ -94,22 +98,22 @@ class MysqlMetricsCollector:
 
     @staticmethod
     def counter_rate(
-        current: int, previous: int | None, elapsed_seconds: float | None
+        current: int | None, previous: int | None, elapsed_seconds: float | None
     ) -> float | None:
-        if previous is None or elapsed_seconds is None or elapsed_seconds <= 0:
+        if current is None or previous is None or elapsed_seconds is None or elapsed_seconds <= 0:
             return None
         if current < previous:
             return None
         return round((current - previous) / elapsed_seconds, 2)
 
     @staticmethod
-    def connection_usage_percent(current: int, maximum: int) -> float:
-        if maximum <= 0:
-            return 0.0
+    def connection_usage_percent(current: int | None, maximum: int | None) -> float | None:
+        if current is None or maximum is None or maximum <= 0:
+            return None
         return round(min(100.0, max(0.0, current / maximum * 100)), 2)
 
     def _buffer_pool(self, raw: MysqlRawSample) -> MysqlBufferPoolMetrics:
-        page_size = self._integer(raw.variables.get('innodb_page_size'))
+        page_size = self._optional_integer(raw.variables.get('innodb_page_size'))
         total_pages = self._optional_integer(raw.status.get('Innodb_buffer_pool_pages_total'))
         data_pages = self._optional_integer(raw.status.get('Innodb_buffer_pool_pages_data'))
         dirty_pages = self._optional_integer(raw.status.get('Innodb_buffer_pool_pages_dirty'))
@@ -128,11 +132,6 @@ class MysqlMetricsCollector:
                 else None
             ),
         )
-
-    @staticmethod
-    def _integer(value: object) -> int:
-        parsed = MysqlMetricsCollector._optional_integer(value)
-        return parsed if parsed is not None else 0
 
     @staticmethod
     def _optional_integer(value: object) -> int | None:

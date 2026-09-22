@@ -9,7 +9,7 @@ const columns: TableColumn<DatabaseTableItem>[] = [
   { key: 'schema', label: 'Banco', render: (row) => row.schema },
   { key: 'table', label: 'Tabela', render: (row) => <code className={styles.name}>{row.table}</code> },
   { key: 'engine', label: 'Engine', render: (row) => row.engine ?? '—' },
-  { key: 'rows', label: 'Linhas estimadas', numeric: true, render: (row) => formatNumber(row.rows_estimate) },
+  { key: 'rows', label: 'Linhas estimadas', numeric: true, render: (row) => row.rows_estimate === null ? '—' : formatNumber(row.rows_estimate) },
   { key: 'data', label: 'Dados', numeric: true, render: (row) => formatBytes(row.data_bytes) },
   { key: 'indexes', label: 'Índices', numeric: true, render: (row) => formatBytes(row.index_bytes) },
   { key: 'total', label: 'Total', numeric: true, render: (row) => formatBytes(row.total_bytes) },
