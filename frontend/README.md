@@ -13,7 +13,7 @@ npm run build
 
 A API existente deve estar em `127.0.0.1:9000` para login local. Por padrão, o frontend é servido em `/sentinel/` e consome `/sentinel-api/api`; durante o desenvolvimento, o proxy do Vite remove `/sentinel-api` e encaminha a requisição para a API local.
 
-As configurações podem ser sobrescritas em um arquivo `.env` local, usando o `.env.example` como referência:
+O build de produção usa o `.env.production` versionado. Configurações locais podem ser mantidas em um arquivo `.env` ignorado pelo Git, usando o `.env.example` como referência:
 
 ```dotenv
 VITE_APP_BASE_PATH=/sentinel/

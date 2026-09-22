@@ -14,6 +14,7 @@ htmlcov/
 .env
 .env.*
 !.env.example
+!frontend/.env.production
 backend/.env
 backend/apps.yml
 

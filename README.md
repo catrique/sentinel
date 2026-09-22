@@ -50,7 +50,7 @@ Headers `X-Forwarded-For` e `X-Real-IP` só são considerados quando o IP da con
 
 Em produção, configure `SENTINEL_ALLOWED_HOSTS` com o hostname/IP usado para acessar o Sentinel (sem esquema ou porta) e mantenha `127.0.0.1`/`localhost` se usados pelo health check local. Configure `SENTINEL_ALLOWED_ORIGINS` com origens completas, sem caminho ou barra final. Não há wildcard: CORS permite apenas `GET`, `POST`, `Authorization` e `Content-Type`, além dos headers simples do protocolo. Para desenvolvimento local, autorize explicitamente o IP observado pela API; o proxy atual do Vite conecta por loopback, que não está na allowlist de clientes do exemplo. Não amplie a allowlist de produção para resolver uma configuração local.
 
-O frontend continua público e chama `/api` na mesma origem. No login, `401` mostra “Usuário ou senha inválidos.” e `403` mostra “Acesso não autorizado para este dispositivo.”. Um `403` não apaga o token; durante a revalidação da sessão, o conteúdo protegido permanece bloqueado e a interface informa a restrição. Como a allowlist precede CORS, rejeições de IP não recebem headers CORS; em uma integração cross-origin, o navegador pode apresentar erro de rede em vez de expor esse `403`. A interface atual de mesma origem não tem essa limitação.
+O frontend continua público e chama `/sentinel-api/api` na mesma origem. No login, `401` mostra “Usuário ou senha inválidos.” e `403` mostra “Acesso não autorizado para este dispositivo.”. Um `403` não apaga o token; durante a revalidação da sessão, o conteúdo protegido permanece bloqueado e a interface informa a restrição. Como a allowlist precede CORS, rejeições de IP não recebem headers CORS; em uma integração cross-origin, o navegador pode apresentar erro de rede em vez de expor esse `403`. A interface atual de mesma origem não tem essa limitação.
 
 ### Testes de segurança
 
@@ -73,13 +73,13 @@ npm install
 npm run dev
 ```
 
-A interface estará em `http://127.0.0.1:5173`. O proxy de desenvolvimento do Vite encaminha `/api` para a API local. O build de produção é criado em `frontend/dist/` com `npm run build`.
+A interface estará em `http://127.0.0.1:5173/sentinel/`. O proxy de desenvolvimento do Vite encaminha `/sentinel-api/api` para `/api` na API local. O build de produção é criado em `frontend/dist/` com `npm run build`.
 
 O backend é organizado por módulos de negócio e casos de uso CQRS-lite. No frontend, módulos React consomem Commands e Queries baseados em RxJS; somente o cliente HTTP compartilhado conhece `fetch`, e somente o serviço de armazenamento de token conhece `sessionStorage`.
 
 ## Configuração portátil
 
-As diferenças entre ambientes ficam em `backend/.env` e `backend/apps.yml`. Esses arquivos, a virtualenv, dependências Node e builds não são versionados. Use `.env.example` e `apps.example.yml` apenas como modelos.
+As diferenças privadas do backend ficam em `backend/.env` e `backend/apps.yml`. Esses arquivos, o `.env` local do frontend, a virtualenv, dependências Node e builds não são versionados. O frontend versiona `.env.production`, pois seus paths públicos não são sensíveis. Use os arquivos `.env.example` e `apps.example.yml` como modelos locais.
 
 ## Endpoints
 
