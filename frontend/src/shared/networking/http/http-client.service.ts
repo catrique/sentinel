@@ -54,6 +54,9 @@ export class HttpClientService {
         this.tokenStorage.clearToken();
         throw new HttpError(401, 'Sessão inválida ou expirada.');
       }
+      if (response.status === 403) {
+        throw new HttpError(403, 'Acesso não autorizado para este dispositivo.');
+      }
       const responseBody = await this.readBody(response);
       if (!response.ok) {
         throw new HttpError(

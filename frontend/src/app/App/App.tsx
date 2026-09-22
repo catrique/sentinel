@@ -22,11 +22,15 @@ export default function App() {
         <LoadingState />
       </main>
     );
-  if (session.status === 'unavailable')
+  if (session.status === 'unavailable' || session.status === 'forbidden')
     return (
       <main className={styles.session}>
         <EmptyState
-          title='Conexão indisponível'
+          title={
+            session.status === 'forbidden'
+              ? 'Acesso não autorizado'
+              : 'Conexão indisponível'
+          }
           description={session.message}
           action={
             <div className={styles.actions}>

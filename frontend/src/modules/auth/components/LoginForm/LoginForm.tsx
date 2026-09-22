@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Subscription } from 'rxjs';
 
+import { HttpError } from '../../../../shared/networking/http/http-error';
 import { queriesHandler } from '../../../../shared/networking/queries/queries-handler.service';
 import { AuthenticateUserQuery } from '../../queries/authenticate-user/authenticate-user.query';
 import { authService } from '../../services/auth.service';
@@ -40,8 +41,14 @@ export function LoginForm({
         setLoading(false);
         onAuthenticated();
       },
-      error: () => {
-        setError('Usuário ou senha inválidos.');
+      error: (error: unknown) => {
+        if (error instanceof HttpError && error.status === 403) {
+          setError('Acesso não autorizado para este dispositivo.');
+        } else if (error instanceof HttpError && error.status === 401) {
+          setError('Usuário ou senha inválidos.');
+        } else {
+          setError('Não foi possível entrar. Tente novamente.');
+        }
         setLoading(false);
       },
     });

@@ -7,7 +7,7 @@ import { GetStatusQuery } from '../../status/queries/get-status/get-status.query
 import { authService } from '../services/auth.service';
 
 type SessionState =
-  | { status: 'checking' | 'unavailable'; message: string }
+  | { status: 'checking' | 'unavailable' | 'forbidden'; message: string }
   | { status: 'anonymous'; message: string }
   | { status: 'authenticated'; message: string };
 
@@ -31,6 +31,13 @@ export function useSession() {
         next: (response) =>
           setSession({ status: 'authenticated', message: response.message }),
         error: (error: unknown) => {
+          if (error instanceof HttpError && error.status === 403) {
+            setSession({
+              status: 'forbidden',
+              message: 'Acesso não autorizado para este dispositivo.',
+            });
+            return;
+          }
           setSession(
             error instanceof HttpError && error.status === 401
               ? { status: 'anonymous', message: 'Sessão inválida ou expirada.' }
