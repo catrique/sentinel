@@ -18,7 +18,7 @@ const columns: TableColumn<Endpoint>[] = [
   {
     key: 'path',
     label: 'Endpoint',
-    render: (row) => <code className={styles.path}>{row.path}</code>,
+    render: (row) => <code className={styles.path}>{row.endpoint}</code>,
   },
   {
     key: 'requests',
@@ -30,40 +30,48 @@ const columns: TableColumn<Endpoint>[] = [
     key: 'average',
     label: 'Média',
     numeric: true,
-    render: (row) => formatMs(row.average),
+    render: (row) => formatMs(row.average_ms),
   },
   {
     key: 'p90',
     label: 'P90',
     numeric: true,
-    render: (row) => formatMs(row.p90),
+    render: (row) => formatMs(row.p90_ms),
   },
   {
     key: 'p95',
     label: 'P95',
     numeric: true,
-    render: (row) => formatMs(row.p95),
+    render: (row) => formatMs(row.p95_ms),
   },
   {
     key: 'p99',
     label: 'P99',
     numeric: true,
-    render: (row) => formatMs(row.p99),
+    render: (row) => formatMs(row.p99_ms),
   },
-  { key: '4xx', label: '4xx', numeric: true, render: (row) => row.errors4xx },
-  { key: '5xx', label: '5xx', numeric: true, render: (row) => row.errors5xx },
+  { key: '4xx', label: '4xx', numeric: true, render: (row) => row['4xx'] },
+  { key: '5xx', label: '5xx', numeric: true, render: (row) => row['5xx'] },
+  {
+    key: 'error-rate',
+    label: 'Erro %',
+    numeric: true,
+    render: (row) => `${formatNumber(row.error_rate_percent)}%`,
+  },
 ];
 export function EndpointTable({
   endpoints,
+  caption = 'Endpoints mais usados nas últimas 24 horas',
 }: {
   endpoints: readonly Endpoint[];
+  caption?: string;
 }) {
   return (
     <DataTable
       columns={columns}
       rows={endpoints}
-      rowKey={(row) => row.id}
-      caption='Endpoints do sistema — dados demonstrativos'
+      rowKey={(row) => `${row.method}:${row.endpoint}`}
+      caption={caption}
     />
   );
 }

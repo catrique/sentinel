@@ -24,3 +24,7 @@
 .search input::placeholder {
   color: var(--text-muted);
 }
+.error {
+  color: var(--warning);
+  font-size: 11px;
+}

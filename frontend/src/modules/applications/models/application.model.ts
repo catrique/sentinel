@@ -1,46 +1,89 @@
-import type { ChartPoint } from '../../../shared/models/metric.model';
+export type ApplicationStatus =
+  | 'online'
+  | 'degraded'
+  | 'offline'
+  | 'not_monitored'
+  | 'unavailable';
+export type TrafficStatus = 'active' | 'idle' | 'unavailable';
+export type ProcessStatus =
+  | 'online'
+  | 'offline'
+  | 'errored'
+  | 'not_found'
+  | 'unavailable';
 
-export type ApplicationStatus = 'online' | 'degraded' | 'offline';
 export interface Application {
   id: string;
   name: string;
-  description: string;
   status: ApplicationStatus;
-  cpu: number;
-  ramMb: number;
-  requestsToday: number;
-  p50: number;
-  p90: number;
-  p95: number;
-  p99: number;
-  errorRate: number;
-  lastAccess: string;
-  pid: number;
-  port: number;
-  uptime: string;
-  lastRestart: string;
-  lastDeploy: string;
+  runtime_status: ApplicationStatus;
+  traffic_status: TrafficStatus;
+  cpu_percent: number;
+  memory_bytes: number;
+  requests_today: number;
+  requests_last_hour: number;
+  average_ms: number;
+  p90_ms: number;
+  p95_ms: number;
+  p99_ms: number;
+  '4xx': number;
+  '5xx': number;
+  error_rate_percent: number;
+  last_access_at: string | null;
+  last_restart_at: string | null;
+  last_publication_at: string | null;
 }
+
+export interface ApplicationProcess {
+  name: string;
+  pid: number | null;
+  status: ProcessStatus;
+  cpu_percent: number;
+  memory_bytes: number;
+  uptime_seconds: number | null;
+  restart_count: number;
+  last_restart_at: string | null;
+}
+
 export interface Endpoint {
-  id: string;
   method: string;
-  path: string;
+  endpoint: string;
   requests: number;
-  average: number;
-  p90: number;
-  p95: number;
-  p99: number;
-  errors4xx: number;
-  errors5xx: number;
+  average_ms: number;
+  p90_ms: number;
+  p95_ms: number;
+  p99_ms: number;
+  '4xx': number;
+  '5xx': number;
+  error_rate_percent: number;
 }
-export interface ApplicationDetail {
-  endpoints: Endpoint[];
-  latency: ChartPoint[];
+
+export interface ApplicationError {
+  status: number;
+  method: string;
+  endpoint: string;
+  count: number;
+  last_seen: string;
+  average_latency_ms: number;
+}
+
+export interface ApplicationDetail extends Application {
+  process_manager: string | null;
+  processes: ApplicationProcess[];
+  uptime_seconds: number | null;
+  restart_count: number;
+  latency: {
+    average_ms: number;
+    p90_ms: number;
+    p95_ms: number;
+    p99_ms: number;
+  };
   errors: {
-    id: string;
-    code: string;
-    endpoint: string;
-    occurrences: number;
-    lastSeen: string;
-  }[];
+    '4xx': number;
+    '5xx': number;
+    error_rate_percent: number;
+  };
+  endpoints: Endpoint[];
+  slowest_endpoints: Endpoint[];
+  top_errors: ApplicationError[];
 }

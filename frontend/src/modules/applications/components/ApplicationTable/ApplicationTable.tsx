@@ -7,6 +7,10 @@ import {
   formatNumber,
   formatPercent,
 } from '../../../../shared/utils/format';
+import {
+  formatBytes,
+  formatOptionalDate,
+} from '../../helpers/application-format';
 import type { Application } from '../../models/application.model';
 import { ApplicationStatus } from '../ApplicationStatus/ApplicationStatus';
 import styles from './ApplicationTable.module.css';
@@ -19,7 +23,7 @@ const columns: TableColumn<Application>[] = [
       <Link className={styles.name} to={`/applications/${app.id}`}>
         <span>
           {app.name}
-          <small>{app.description}</small>
+          <small>{app.runtime_status === 'not_monitored' ? 'Sem runtime configurado' : 'Monitoramento em tempo real'}</small>
         </span>
         <ArrowUpRight size={13} aria-hidden='true' />
       </Link>
@@ -34,19 +38,19 @@ const columns: TableColumn<Application>[] = [
     key: 'cpu',
     label: 'CPU',
     numeric: true,
-    render: (app) => formatPercent(app.cpu),
+    render: (app) => formatPercent(app.cpu_percent),
   },
   {
     key: 'ram',
     label: 'RAM',
     numeric: true,
-    render: (app) => `${app.ramMb} MB`,
+    render: (app) => formatBytes(app.memory_bytes),
   },
   {
     key: 'requests',
     label: 'Requests hoje',
     numeric: true,
-    render: (app) => formatNumber(app.requestsToday),
+    render: (app) => formatNumber(app.requests_today),
   },
   {
     key: 'p95',
@@ -54,7 +58,7 @@ const columns: TableColumn<Application>[] = [
     numeric: true,
     render: (app) => (
       <span className={app.status === 'degraded' ? styles.warning : undefined}>
-        {formatMs(app.p95)}
+        {formatMs(app.p95_ms)}
       </span>
     ),
   },
@@ -62,9 +66,13 @@ const columns: TableColumn<Application>[] = [
     key: 'errors',
     label: 'Erros',
     numeric: true,
-    render: (app) => formatPercent(app.errorRate),
+    render: (app) => formatPercent(app.error_rate_percent),
   },
-  { key: 'last', label: 'Último acesso', render: (app) => app.lastAccess },
+  {
+    key: 'last',
+    label: 'Último acesso',
+    render: (app) => formatOptionalDate(app.last_access_at),
+  },
 ];
 export function ApplicationTable({
   applications,
@@ -76,7 +84,7 @@ export function ApplicationTable({
       columns={columns}
       rows={applications}
       rowKey={(app) => app.id}
-      caption='Sistemas monitorados — dados demonstrativos'
+      caption='Sistemas configurados no servidor'
     />
   );
 }

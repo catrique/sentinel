@@ -6,6 +6,8 @@ const statuses = {
   online: { label: 'Online', tone: 'success' },
   degraded: { label: 'Degradado', tone: 'warning' },
   offline: { label: 'Offline', tone: 'danger' },
+  not_monitored: { label: 'Não monitorado', tone: 'neutral' },
+  unavailable: { label: 'Indisponível', tone: 'neutral' },
 } as const;
 export function ApplicationStatus({ status }: { status: Status }) {
   const { label, tone } = statuses[status];

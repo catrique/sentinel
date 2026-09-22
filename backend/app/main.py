@@ -9,6 +9,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.api.error_handlers import register_error_handlers
 from app.api.router import router
 from app.core.config import PROJECT_ROOT, get_settings, load_apps_config
+from app.modules.applications.services.application_registry import ApplicationRegistry
+from app.modules.applications.services.runtime.pm2_runtime import Pm2Runtime
 from app.modules.requests.repositories.nginx_access_log_repository import (
     NginxAccessLogRepository,
 )
@@ -31,6 +33,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if not log_path.is_absolute():
             log_path = PROJECT_ROOT / log_path
     app.state.apps_config = apps_config
+    app.state.application_registry = ApplicationRegistry.from_config(apps_config)
+    app.state.pm2_runtime = Pm2Runtime()
     app.state.nginx_access_log_repository = NginxAccessLogRepository(
         enabled=settings.nginx_enabled,
         log_path=log_path,

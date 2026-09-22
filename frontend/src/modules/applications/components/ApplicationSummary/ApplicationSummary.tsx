@@ -20,6 +20,14 @@ export function ApplicationSummary({
       <StatusBadge tone='neutral'>
         {applications.filter((app) => app.status === 'offline').length} offline
       </StatusBadge>
+      <StatusBadge tone='neutral'>
+        {
+          applications.filter((app) =>
+            ['not_monitored', 'unavailable'].includes(app.status),
+          ).length
+        }{' '}
+        não monitorado
+      </StatusBadge>
     </div>
   );
 }

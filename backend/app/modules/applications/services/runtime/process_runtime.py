@@ -1,0 +1,32 @@
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal
+
+RuntimeAvailability = Literal['available', 'unavailable']
+ProcessStatus = Literal['online', 'offline', 'errored', 'not_found', 'unavailable']
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessSnapshot:
+    name: str
+    pid: int | None
+    status: ProcessStatus
+    cpu_percent: float
+    memory_bytes: int
+    uptime_seconds: int | None
+    restart_count: int
+    last_restart_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeSnapshot:
+    manager: str
+    availability: RuntimeAvailability
+    processes: tuple[ProcessSnapshot, ...]
+
+
+class ProcessRuntime(ABC):
+    @abstractmethod
+    def snapshot(self) -> RuntimeSnapshot:
+        raise NotImplementedError

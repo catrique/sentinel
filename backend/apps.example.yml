@@ -1,8 +1,25 @@
 applications:
-  - id: example-app
-    name: Aplicação de exemplo
+  - id: example-system
+    name: Sistema de exemplo
     enabled: true
+    runtime:
+      type: pm2
+      process_names:
+        - example-system-api
+    deployment:
+      backend_path: /opt/example-system-api
+      frontend_path: /opt/example-system
     request_matching:
       path_prefixes:
-        - /example-app/
-        - /example-app-api/
+        - /example-system/
+        - /example-system-api/
+
+  # Frontends estáticos ou sistemas sem processo backend também são válidos.
+  - id: static-portal
+    name: Portal estático
+    enabled: true
+    deployment:
+      frontend_path: /opt/static-portal
+    request_matching:
+      path_prefixes:
+        - /static-portal/

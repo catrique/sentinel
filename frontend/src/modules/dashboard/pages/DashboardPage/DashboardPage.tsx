@@ -12,12 +12,46 @@ import { useRequestsOverview } from '../../../requests/hooks/use-requests-overvi
 import { useServerOverview } from '../../../server/hooks/use-server-overview';
 import { serverOverviewToDashboardMetrics } from '../../adapters/server-overview-to-dashboard-metrics';
 import { dashboardMock } from '../../mocks/dashboard.mock';
+import { useApplications } from '../../../applications/hooks/use-applications';
+import type { OverviewSummary } from '../../models/dashboard.model';
 import styles from './DashboardPage.module.css';
 
 export function DashboardPage() {
   const { overview, cpuHistory, error } = useServerOverview();
   const { overview: requestsOverview, error: requestsError } =
     useRequestsOverview();
+  const { applications, error: applicationsError } = useApplications();
+
+  const applicationSummary: OverviewSummary = {
+    title: 'Aplicações',
+    path: '/applications',
+    value: applications ? String(applications.length) : '—',
+    unit: 'sistemas',
+    description: applicationsError ?? 'Disponibilidade da operação',
+    rows: [
+      {
+        label: 'Online',
+        value: applications
+          ? String(applications.filter((app) => app.status === 'online').length)
+          : '—',
+        tone: 'success',
+      },
+      {
+        label: 'Degradado',
+        value: applications
+          ? String(applications.filter((app) => app.status === 'degraded').length)
+          : '—',
+        tone: 'warning',
+      },
+      {
+        label: 'Offline',
+        value: applications
+          ? String(applications.filter((app) => app.status === 'offline').length)
+          : '—',
+        tone: 'danger',
+      },
+    ],
+  };
 
   if (!overview) {
     return (
@@ -105,6 +139,7 @@ export function DashboardPage() {
         )}
       </Panel>
       <div className={styles.summaries}>
+        <OverviewCard {...applicationSummary} />
         {dashboardMock.summaries.map((summary) => (
           <OverviewCard key={summary.path} {...summary} />
         ))}
