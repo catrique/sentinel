@@ -11,20 +11,27 @@ npm run typecheck
 npm run build
 ```
 
-A API existente deve estar em `127.0.0.1:9000` para login local. O frontend usa `/api`; o proxy do Vite atende desenvolvimento e o proxy de produção é responsabilidade da instalação existente.
+A API existente deve estar em `127.0.0.1:9000` para login local. Por padrão, o frontend é servido em `/sentinel/` e consome `/sentinel-api/api`; durante o desenvolvimento, o proxy do Vite remove `/sentinel-api` e encaminha a requisição para a API local.
+
+As configurações podem ser sobrescritas em um arquivo `.env` local, usando o `.env.example` como referência:
+
+```dotenv
+VITE_APP_BASE_PATH=/sentinel/
+VITE_API_BASE_URL=/sentinel-api/api
+```
 
 ## Rotas
 
 | Rota | Conteúdo |
 | --- | --- |
-| `/login` | Login real |
-| `/` | Visão geral, recursos e tráfego demonstrativos |
-| `/applications` | Sistemas com busca local |
-| `/applications/:applicationId` | Processo, latência, endpoints, erros e recursos |
-| `/requests` | Tráfego HTTP e filtros locais da amostra |
-| `/database` | Métricas e operações lentas sem conteúdo SQL |
-| `/security` | Origens suspeitas e alvos demonstrativos |
-| `/settings` | Configurações em leitura, sem persistência |
+| `/sentinel/login` | Login real |
+| `/sentinel/` | Visão geral, recursos e tráfego demonstrativos |
+| `/sentinel/applications` | Sistemas com busca local |
+| `/sentinel/applications/:applicationId` | Processo, latência, endpoints, erros e recursos |
+| `/sentinel/requests` | Tráfego HTTP e filtros locais da amostra |
+| `/sentinel/database` | Métricas e operações lentas sem conteúdo SQL |
+| `/sentinel/security` | Origens suspeitas e alvos demonstrativos |
+| `/sentinel/settings` | Configurações em leitura, sem persistência |
 
 As páginas internas só são renderizadas depois de uma resposta válida de `GetStatusQuery`. O login usa `AuthenticateUserQuery` e guarda o token pelo `AuthService` e `TokenStorageService`. O cliente HTTP centraliza o Bearer e limpa a sessão em um 401, notificando a interface. Refresh revalida a sessão. Falhas de conexão mostram uma opção de tentar novamente sem liberar o conteúdo protegido.
 
@@ -40,7 +47,8 @@ src/
 │   └── global.css              # Reset, fonte, tokens e elementos globais
 ├── core/auth/                  # Armazenamento de token
 ├── environments/
-│   ├── environment.ts          # Base relativa /api
+│   ├── configuration.ts        # Defaults e normalização de paths
+│   ├── environment.ts          # Configuração derivada das variáveis Vite
 │   └── platform.mock.ts        # Nó e ambiente demonstrativos
 ├── layouts/AuthenticatedLayout/
 ├── shared/

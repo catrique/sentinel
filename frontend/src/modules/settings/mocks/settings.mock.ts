@@ -10,7 +10,7 @@ export const settingsMock: SettingsGroup[] = [
     items: [
       { label: 'Nome do nó', value: platformMock.nodeName },
       { label: 'Ambiente', value: `${platformMock.environment} (mock)` },
-      { label: 'API', value: environment.apiUrl },
+      { label: 'API', value: environment.apiBaseUrl },
     ],
   },
   {

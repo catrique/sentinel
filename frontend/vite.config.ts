@@ -1,15 +1,26 @@
-import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react";
+import react from '@vitejs/plugin-react';
+import { defineConfig, loadEnv } from 'vite';
 
-export default defineConfig({
-  base: "/sentinel/",
-  plugins: [react()],
-  server: {
-    proxy: {
-      "/api": {
-        target: "http://127.0.0.1:9000",
-        changeOrigin: true,
+import {
+  developmentApiProxy,
+  normalizeAppBasePath,
+} from './src/environments/configuration.ts';
+
+export default defineConfig(({ mode }) => {
+  const viteEnvironment = loadEnv(mode, process.cwd(), 'VITE_');
+
+  return {
+    base: normalizeAppBasePath(viteEnvironment.VITE_APP_BASE_PATH),
+    plugins: [react()],
+    server: {
+      proxy: {
+        [developmentApiProxy.publicPath]: {
+          target: developmentApiProxy.target,
+          changeOrigin: true,
+          rewrite: (path) =>
+            path.slice(developmentApiProxy.publicPath.length) || '/',
+        },
       },
     },
-  },
+  };
 });

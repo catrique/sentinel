@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { BrowserRouter } from 'react-router-dom';
+import { environment } from '../environments/environment';
 import App from './App/App';
 import './global.css';
 
@@ -12,7 +13,7 @@ if (!rootElement) {
 
 createRoot(rootElement).render(
   <StrictMode>
-    <BrowserRouter>
+    <BrowserRouter basename={environment.routerBasePath}>
       <App />
     </BrowserRouter>
   </StrictMode>,

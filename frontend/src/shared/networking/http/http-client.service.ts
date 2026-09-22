@@ -86,7 +86,8 @@ export class HttpClientService {
 
   private buildUrl(path: string): string {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-    return `${this.baseUrl}${normalizedPath}`;
+    const normalizedBaseUrl = this.baseUrl.replace(/\/+$/, '');
+    return `${normalizedBaseUrl}${normalizedPath}`;
   }
 
   private async readBody(response: Response): Promise<unknown> {
@@ -117,6 +118,6 @@ export class HttpClientService {
 }
 
 export const httpClientService = new HttpClientService(
-  environment.apiUrl,
+  environment.apiBaseUrl,
   tokenStorageService,
 );
