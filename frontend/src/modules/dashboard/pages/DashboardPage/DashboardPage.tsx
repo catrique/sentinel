@@ -5,8 +5,10 @@ import { LoadingState } from '../../../../shared/components/LoadingState/Loading
 import { MetricGrid } from '../../../../shared/components/MetricGrid/MetricGrid';
 import { PageContainer } from '../../../../shared/components/PageContainer/PageContainer';
 import { Panel } from '../../../../shared/components/Panel/Panel';
-import { TimeSeriesChart } from '../../../../shared/components/TimeSeriesChart/TimeSeriesChart';
+import { formatPercentage } from '../../../../shared/formatters/format-percentage';
+import { formatNumber } from '../../../../shared/utils/format';
 import { OverviewCard } from '../../components/OverviewCard/OverviewCard';
+import { useRequestsOverview } from '../../../requests/hooks/use-requests-overview';
 import { useServerOverview } from '../../../server/hooks/use-server-overview';
 import { serverOverviewToDashboardMetrics } from '../../adapters/server-overview-to-dashboard-metrics';
 import { dashboardMock } from '../../mocks/dashboard.mock';
@@ -14,6 +16,8 @@ import styles from './DashboardPage.module.css';
 
 export function DashboardPage() {
   const { overview, error } = useServerOverview();
+  const { overview: requestsOverview, error: requestsError } =
+    useRequestsOverview();
 
   if (!overview) {
     return (
@@ -21,7 +25,7 @@ export function DashboardPage() {
         title='Visão geral'
         description='Uma visão unificada da sua infraestrutura e dos seus serviços.'
         footer={{
-          primary: 'Recursos do host em tempo real · demais painéis demonstrativos',
+          primary: 'Recursos e tráfego em tempo real · demais painéis demonstrativos',
           secondary: 'Sentinel / Observabilidade',
         }}
       >
@@ -42,7 +46,7 @@ export function DashboardPage() {
       title='Visão geral'
       description='Uma visão unificada da sua infraestrutura e dos seus serviços.'
       footer={{
-        primary: 'Recursos do host em tempo real · demais painéis demonstrativos',
+        primary: 'Recursos e tráfego em tempo real · demais painéis demonstrativos',
         secondary: 'Sentinel / Observabilidade',
       }}
     >
@@ -51,13 +55,13 @@ export function DashboardPage() {
         <span className={styles.previewMark}>AO VIVO</span>
         <p>
           Recursos coletados de {overview.hostname}
-          <span> · Os demais painéis são demonstrativos.</span>
+          <span> · Tráfego obtido do log estruturado do Nginx.</span>
         </p>
       </div>
       <MetricGrid metrics={serverOverviewToDashboardMetrics(overview)} />
       <Panel
         title='Tráfego de requisições'
-        description='Distribuição de tráfego nas últimas 24 horas'
+        description='Visão atual da coleta estruturada do Nginx'
         action={
           <Link to='/requests'>
             Explorar requisições
@@ -65,15 +69,38 @@ export function DashboardPage() {
           </Link>
         }
       >
-        <div className={styles.trafficTotal}>
-          <strong>{dashboardMock.trafficTotal}</strong>
-          <span>requisições no período</span>
-        </div>
-        <TimeSeriesChart
-          points={dashboardMock.traffic}
-          label='Requisições por segundo'
-          unit='req/s'
-        />
+        {requestsOverview?.availability.state === 'available' ? (
+          <dl className={styles.requestStats}>
+            <div>
+              <dt>Requests hoje</dt>
+              <dd>{formatNumber(requestsOverview.requests.today)}</dd>
+            </div>
+            <div>
+              <dt>Latência P95</dt>
+              <dd>{requestsOverview.latency.p95_ms} ms</dd>
+            </div>
+            <div>
+              <dt>Taxa de erros</dt>
+              <dd>{formatPercentage(requestsOverview.error_rate_percent)}</dd>
+            </div>
+            <div>
+              <dt>IPs únicos</dt>
+              <dd>{formatNumber(requestsOverview.unique_ips)}</dd>
+            </div>
+          </dl>
+        ) : requestsOverview ? (
+          <EmptyState
+            title='Coleta de requisições indisponível'
+            description={requestsOverview.availability.message}
+          />
+        ) : requestsError ? (
+          <EmptyState
+            title='Não foi possível consultar o tráfego'
+            description={requestsError}
+          />
+        ) : (
+          <LoadingState message='Consultando tráfego do Nginx...' />
+        )}
       </Panel>
       <div className={styles.summaries}>
         {dashboardMock.summaries.map((summary) => (

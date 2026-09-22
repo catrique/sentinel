@@ -8,7 +8,11 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.error_handlers import register_error_handlers
 from app.api.router import router
-from app.core.config import get_settings, load_apps_config
+from app.core.config import PROJECT_ROOT, get_settings, load_apps_config
+from app.modules.requests.repositories.nginx_access_log_repository import (
+    NginxAccessLogRepository,
+)
+from app.modules.requests.services.application_matcher import ApplicationMatcher
 from app.security.client_ip import ClientIPResolver
 from app.security.ip_allowlist import IPAllowlistMiddleware
 
@@ -16,7 +20,19 @@ from app.security.ip_allowlist import IPAllowlistMiddleware
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    app.state.apps_config = load_apps_config(settings.apps_config)
+    apps_config = load_apps_config(settings.apps_config)
+    log_path = settings.nginx_access_log
+    if log_path is not None:
+        log_path = log_path.expanduser()
+        if not log_path.is_absolute():
+            log_path = PROJECT_ROOT / log_path
+    app.state.apps_config = apps_config
+    app.state.nginx_access_log_repository = NginxAccessLogRepository(
+        enabled=settings.nginx_enabled,
+        log_path=log_path,
+        max_events=settings.nginx_max_events,
+        application_matcher=ApplicationMatcher.from_config(apps_config),
+    )
     yield
 
 

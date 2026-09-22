@@ -1,0 +1,1 @@
+"""Request errors query."""

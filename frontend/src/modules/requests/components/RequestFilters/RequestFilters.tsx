@@ -1,27 +1,23 @@
 import { RotateCcw } from 'lucide-react';
-import type {
-  RequestFilters as Filters,
-  RequestRecord,
-} from '../../models/request.model';
+import type { RequestFilters as Filters } from '../../models/request.model';
 import styles from './RequestFilters.module.css';
 
 interface RequestFiltersProps {
   value: Filters;
   onChange: (value: Filters) => void;
   onReset: () => void;
-  records: readonly RequestRecord[];
+  applications: readonly { id: string; name: string }[];
 }
 export function RequestFilters({
   value,
   onChange,
   onReset,
-  records,
+  applications,
 }: RequestFiltersProps) {
   const update = (key: keyof Filters, field: string) =>
     onChange({ ...value, [key]: field });
-  const applications = [...new Set(records.map((row) => row.application))];
-  const methods = [...new Set(records.map((row) => row.method))];
-  const statuses = [...new Set(records.map((row) => row.status))].sort();
+  const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+  const statuses = [200, 301, 400, 401, 403, 404, 429, 500, 502, 503, 504];
   return (
     <form
       className={styles.filters}
@@ -32,12 +28,14 @@ export function RequestFilters({
         <label htmlFor='request-application'>Sistema</label>
         <select
           id='request-application'
-          value={value.application}
-          onChange={(event) => update('application', event.target.value)}
+          value={value.applicationId}
+          onChange={(event) => update('applicationId', event.target.value)}
         >
           <option value=''>Todos os sistemas</option>
-          {applications.map((app) => (
-            <option key={app}>{app}</option>
+          {applications.map((application) => (
+            <option key={application.id} value={application.id}>
+              {application.name}
+            </option>
           ))}
         </select>
       </div>
@@ -71,8 +69,8 @@ export function RequestFilters({
         <label htmlFor='request-endpoint'>Endpoint</label>
         <input
           id='request-endpoint'
-          value={value.endpoint}
-          onChange={(event) => update('endpoint', event.target.value)}
+          value={value.path}
+          onChange={(event) => update('path', event.target.value)}
           placeholder='Buscar rota...'
         />
       </div>
@@ -84,18 +82,6 @@ export function RequestFilters({
           onChange={(event) => update('ip', event.target.value)}
           placeholder='Buscar endereço...'
         />
-      </div>
-      <div>
-        <label htmlFor='request-period'>Período</label>
-        <select
-          id='request-period'
-          value={value.period}
-          onChange={(event) => update('period', event.target.value)}
-        >
-          <option value='1440'>Últimas 24 horas</option>
-          <option value='60'>Última hora</option>
-          <option value='1'>Último minuto</option>
-        </select>
       </div>
       <button
         type='button'

@@ -1,0 +1,6 @@
+.wrapper :global(tbody tr:has([aria-label^='5'])) {
+  background: color-mix(in srgb, var(--danger) 4%, transparent);
+}
+.endpoint {
+  color: var(--text-primary);
+}

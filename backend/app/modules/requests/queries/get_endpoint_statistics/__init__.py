@@ -1,0 +1,1 @@
+"""Endpoint statistics query."""

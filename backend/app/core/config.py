@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=9000, ge=1, le=65535)
     system_disk_path: Path | None = None
+    nginx_enabled: bool = False
+    nginx_access_log: Path | None = None
+    nginx_max_events: int = Field(default=200_000, ge=1, le=1_000_000)
     username: str
     password_hash: SecretStr = Field(min_length=1)
     secret_key: SecretStr = Field(min_length=32)
@@ -45,7 +48,7 @@ class Settings(BaseSettings):
     allowed_origins: Annotated[tuple[str, ...], NoDecode] = ()
     allowed_hosts: Annotated[tuple[str, ...], NoDecode] = ()
 
-    @field_validator('system_disk_path', mode='before')
+    @field_validator('system_disk_path', 'nginx_access_log', mode='before')
     @classmethod
     def parse_optional_path(cls, value: Any) -> Path | None:
         if value is None or (isinstance(value, str) and not value.strip()):

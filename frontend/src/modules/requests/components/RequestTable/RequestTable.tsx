@@ -3,11 +3,21 @@ import type { TableColumn } from '../../../../shared/components/DataTable/DataTa
 import { HttpStatusBadge } from '../../../../shared/components/HttpStatusBadge/HttpStatusBadge';
 import { StatusBadge } from '../../../../shared/components/StatusBadge/StatusBadge';
 import { formatMs } from '../../../../shared/utils/format';
-import type { RequestRecord } from '../../models/request.model';
+import type { RecentRequest } from '../../queries/get-recent-requests/get-recent-requests.model';
 import styles from './RequestTable.module.css';
 
-const columns: TableColumn<RequestRecord>[] = [
-  { key: 'time', label: 'Hora', render: (row) => <code>{row.time}</code> },
+const columns: TableColumn<RecentRequest>[] = [
+  {
+    key: 'time',
+    label: 'Hora',
+    render: (row) => (
+      <code>
+        {new Intl.DateTimeFormat('pt-BR', { timeStyle: 'medium' }).format(
+          new Date(row.timestamp),
+        )}
+      </code>
+    ),
+  },
   { key: 'app', label: 'Sistema', render: (row) => row.application },
   { key: 'ip', label: 'IP', render: (row) => <code>{row.ip}</code> },
   {
@@ -22,7 +32,7 @@ const columns: TableColumn<RequestRecord>[] = [
   {
     key: 'endpoint',
     label: 'Endpoint',
-    render: (row) => <code className={styles.endpoint}>{row.endpoint}</code>,
+    render: (row) => <code className={styles.endpoint}>{row.path}</code>,
   },
   {
     key: 'status',
@@ -34,23 +44,34 @@ const columns: TableColumn<RequestRecord>[] = [
     label: 'Latência',
     numeric: true,
     render: (row) => (
-      <span className={row.latency >= 800 ? styles.slow : undefined}>
-        {formatMs(row.latency)}
+      <span className={row.latency_ms >= 800 ? styles.slow : undefined}>
+        {formatMs(row.latency_ms)}
       </span>
     ),
+  },
+  {
+    key: 'upstream-latency',
+    label: 'Upstream',
+    numeric: true,
+    render: (row) =>
+      row.upstream_latency_ms === null
+        ? '—'
+        : formatMs(row.upstream_latency_ms),
   },
 ];
 export function RequestTable({
   records,
 }: {
-  records: readonly RequestRecord[];
+  records: readonly RecentRequest[];
 }) {
   return (
     <DataTable
       columns={columns}
       rows={records}
-      rowKey={(row) => row.id}
-      caption='Requisições — amostra demonstrativa'
+      rowKey={(row) =>
+        `${row.timestamp}-${row.ip}-${row.method}-${row.path}-${row.status}`
+      }
+      caption='Requisições recentes coletadas do Nginx'
     />
   );
 }

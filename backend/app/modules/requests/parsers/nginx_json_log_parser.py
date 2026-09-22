@@ -1,0 +1,128 @@
+import json
+from datetime import datetime, timezone
+from math import isfinite
+from threading import Lock
+from typing import Any
+
+from app.modules.requests.entities.request_event import RequestEvent
+
+
+class NginxJsonLogParser:
+    def __init__(self) -> None:
+        self._counter_lock = Lock()
+        self.parsed_lines = 0
+        self.invalid_lines = 0
+
+    def parse(self, line: str | bytes) -> RequestEvent | None:
+        try:
+            if isinstance(line, bytes):
+                line = line.decode('utf-8')
+            payload = json.loads(line)
+            if not isinstance(payload, dict):
+                raise ValueError('A linha JSON deve ser um objeto.')
+            event = self._to_event(payload)
+        except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+            with self._counter_lock:
+                self.invalid_lines += 1
+            return None
+
+        with self._counter_lock:
+            self.parsed_lines += 1
+        return event
+
+    def _to_event(self, payload: dict[str, Any]) -> RequestEvent:
+        status = self._required_int(payload, 'status')
+        if not 100 <= status <= 599:
+            raise ValueError('Status HTTP inválido.')
+
+        return RequestEvent(
+            timestamp=self._timestamp(payload['timestamp']),
+            remote_addr=self._required_string(payload, 'remote_addr'),
+            forwarded_for=self._optional_string(payload.get('forwarded_for')),
+            host=self._required_string(payload, 'host'),
+            method=self._required_string(payload, 'method').upper(),
+            uri=self._required_string(payload, 'uri'),
+            request_uri=self._optional_string(payload.get('request_uri')),
+            status=status,
+            request_length=self._non_negative_int(payload, 'request_length'),
+            body_bytes_sent=self._non_negative_int(payload, 'body_bytes_sent'),
+            request_time=self._non_negative_float(payload, 'request_time'),
+            upstream_connect_time=self._optional_upstream_time(
+                payload.get('upstream_connect_time')
+            ),
+            upstream_header_time=self._optional_upstream_time(
+                payload.get('upstream_header_time')
+            ),
+            upstream_response_time=self._optional_upstream_time(
+                payload.get('upstream_response_time')
+            ),
+            upstream_status=self._optional_string(payload.get('upstream_status')),
+            referer=self._optional_string(payload.get('referer')),
+            user_agent=self._optional_string(payload.get('user_agent')),
+        )
+
+    @staticmethod
+    def _timestamp(value: Any) -> datetime:
+        if not isinstance(value, str):
+            raise TypeError('Timestamp deve ser texto.')
+        timestamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        if timestamp.tzinfo is None:
+            raise ValueError('Timestamp deve possuir timezone.')
+        return timestamp.astimezone(timezone.utc)
+
+    @classmethod
+    def _required_string(cls, payload: dict[str, Any], key: str) -> str:
+        value = cls._optional_string(payload[key])
+        if value is None:
+            raise ValueError(f'{key} não pode ser vazio.')
+        return value
+
+    @staticmethod
+    def _optional_string(value: Any) -> str | None:
+        if value is None or value == '' or value == '-':
+            return None
+        if isinstance(value, str):
+            return value
+        raise TypeError('Valor textual inválido.')
+
+    @staticmethod
+    def _required_int(payload: dict[str, Any], key: str) -> int:
+        value = payload[key]
+        if isinstance(value, bool):
+            raise TypeError('Booleano não é número válido.')
+        number = int(value)
+        if isinstance(value, float) and value != number:
+            raise ValueError('Número inteiro inválido.')
+        return number
+
+    @classmethod
+    def _non_negative_int(cls, payload: dict[str, Any], key: str) -> int:
+        value = cls._required_int(payload, key)
+        if value < 0:
+            raise ValueError(f'{key} não pode ser negativo.')
+        return value
+
+    @staticmethod
+    def _non_negative_float(payload: dict[str, Any], key: str) -> float:
+        value = payload[key]
+        if isinstance(value, bool):
+            raise TypeError('Booleano não é número válido.')
+        number = float(value)
+        if not isfinite(number) or number < 0:
+            raise ValueError(f'{key} não pode ser negativo.')
+        return number
+
+    @classmethod
+    def _optional_upstream_time(cls, value: Any) -> float | None:
+        text = cls._optional_string(value)
+        if text is None:
+            return None
+        candidates = text.replace(':', ',').split(',')
+        for candidate in reversed(candidates):
+            candidate = candidate.strip()
+            if candidate and candidate != '-':
+                number = float(candidate)
+                if not isfinite(number) or number < 0:
+                    raise ValueError('Tempo de upstream não pode ser negativo.')
+                return number
+        return None

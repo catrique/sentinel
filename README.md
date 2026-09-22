@@ -1,6 +1,6 @@
 # Sentinel
 
-Plataforma privada Sentinel, com API FastAPI autenticada por JWT e interface React + TypeScript. O primeiro coletor real observa recursos e processos do servidor atual; ainda não há histórico, persistência, monitoramento de aplicações, banco de dados ou alterações de Nginx.
+Plataforma privada Sentinel, com API FastAPI autenticada por JWT e interface React + TypeScript. Os coletores reais observam recursos/processos do servidor e requisições HTTP a partir do log estruturado do Nginx; ainda não há histórico persistente, banco de dados ou alterações automáticas de infraestrutura.
 
 ## Backend no Windows Git Bash
 
@@ -44,6 +44,22 @@ SENTINEL_SYSTEM_DISK_PATH=
 As listas são separadas por vírgula. Clientes e proxies aceitam IPs individuais IPv4/IPv6 e redes CIDR, por exemplo `10.1.13.19,10.1.13.20,10.1.14.0/24`. CIDRs com bits de host preenchidos são rejeitados para não ampliar acesso por engano. Sem configuração de clientes, toda a API fica bloqueada; sem hosts configurados, o TrustedHost rejeita as requisições, inclusive `/health`.
 
 `SENTINEL_SYSTEM_DISK_PATH` seleciona o filesystem exibido nas métricas. Quando vazio, o Sentinel usa automaticamente a raiz do filesystem no Linux e o drive da aplicação no Windows.
+
+## Monitoramento de requisições do Nginx
+
+O Sentinel consome exclusivamente um arquivo JSON Lines gerado por um `log_format` estruturado. Ele não tenta interpretar formatos arbitrários de `access.log`. O exemplo completo está em [`deploy/nginx-sentinel.conf.example`](deploy/nginx-sentinel.conf.example) e deve ser adaptado e aplicado manualmente pelo administrador do servidor.
+
+Configure no `.env` do backend:
+
+```dotenv
+SENTINEL_NGINX_ENABLED=true
+SENTINEL_NGINX_ACCESS_LOG=/var/log/nginx/sentinel-access.log
+SENTINEL_NGINX_MAX_EVENTS=200000
+```
+
+O usuário que executa o Sentinel precisa de permissão **somente de leitura** no arquivo configurado. Conceda essa permissão por grupo ou ACL de acordo com a política do servidor; não use `chmod 777`. O Sentinel não altera permissões, não executa `chmod`/`chown`, não modifica `/etc/nginx` e não recarrega o Nginx.
+
+Quando a coleta está desabilitada, o arquivo não existe ou não pode ser lido, a API continua operando e retorna um estado controlado sem revelar o caminho. O cache incremental mantém no máximo `SENTINEL_NGINX_MAX_EVENTS`, detecta append, truncamento e rotação e informa quando a cobertura é parcial.
 
 O fluxo é **allowlist de IP → TrustedHost → CORS → JWT → Query/Command**. A restrição cobre `/api` e `/api/*`, inclusive login e preflight, antes de ler credenciais. Um IP bloqueado recebe `403` com `{"detail":"Acesso não autorizado."}`. `/health` não exige IP autorizado nem JWT e retorna somente `{"status":"ok"}`, desde que o Host esteja permitido.
 
@@ -91,5 +107,10 @@ As diferenças privadas do backend ficam em `backend/.env` e `backend/apps.yml`.
 - `GET /api/status`: exige `Authorization: Bearer <token>`.
 - `GET /api/server/overview`: recursos e identidade atuais do host; exige Bearer Token.
 - `GET /api/server/processes?limit=10`: processos com maior consumo, com limite entre 1 e 50; exige Bearer Token.
+- `GET /api/requests/overview`: volume, latência, status, top IPs e sistemas.
+- `GET /api/requests/timeseries`: série temporal validada por período e bucket.
+- `GET /api/requests/recent`: acessos recentes com filtros e limite.
+- `GET /api/requests/endpoints`: estatísticas por endpoint normalizado.
+- `GET /api/requests/errors`: erros agrupados por sistema, endpoint e status.
 
 Os workflows em `.github/workflows/` somente publicam os arquivos nos destinos configurados; eles não reiniciam serviços nem alteram o Nginx.
