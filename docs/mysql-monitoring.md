@@ -17,6 +17,8 @@ SENTINEL_MYSQL_CONNECT_TIMEOUT=3
 SENTINEL_MYSQL_SAMPLE_INTERVAL_SECONDS=5
 SENTINEL_MYSQL_PROCESS_NAMES=mysqld,mariadbd
 SENTINEL_MYSQL_METADATA_VIEW=
+SENTINEL_MYSQL_COLUMN_METADATA_VIEW=
+SENTINEL_MYSQL_INDEX_METADATA_VIEW=
 ```
 
 A senha permanece somente no `.env` do servidor e é tratada como `SecretStr`.
@@ -95,7 +97,7 @@ da API já usam o sufixo `_ms`.
 `INSERT`, `UPDATE`, `DELETE` e tempo acumulado por tabela. Também são contadores
 desde startup/reset, não taxas nem valores diários.
 
-### Nível 3 — metadados de schemas/tabelas
+### Nível 3 — metadados de schemas, tabelas, colunas e índices
 
 `information_schema.TABLES` respeita a visibilidade do usuário. Apenas `PROCESS`
 normalmente não revela tabelas das aplicações; por isso a seção pode ficar
@@ -111,14 +113,16 @@ Há duas alternativas manuais:
 1. Conceder algum privilégio somente nos schemas/tabelas cujo metadata possa ser
    visível. Isso deve ser decidido por banco; não use um grant global por
    conveniência.
-2. Configurar uma view administrativa dedicada, com `SQL SECURITY DEFINER`, que
-   exponha exclusivamente metadados.
+2. Configurar views administrativas dedicadas, com `SQL SECURITY DEFINER`, que
+   exponham exclusivamente metadados. Essa é a opção indicada quando o monitor
+   não deve receber nenhum privilégio nos bancos de negócio.
 
 O MySQL documenta que uma view `SQL SECURITY DEFINER` verifica os objetos
 subjacentes com os privilégios do definer e exige do consumidor apenas o
 privilégio apropriado na view. Veja
 [CREATE VIEW](https://dev.mysql.com/doc/refman/8.4/en/create-view.html). O script
-abaixo é uma sugestão para validação manual em homologação:
+abaixo é uma sugestão para validação manual em homologação. O Sentinel **não
+executa** este script e não cria banco, view, usuário ou grant:
 
 ```sql
 CREATE DATABASE IF NOT EXISTS sentinel_observability;
@@ -137,7 +141,43 @@ SELECT
 FROM information_schema.TABLES
 WHERE TABLE_SCHEMA NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys');
 
+CREATE ALGORITHM = TEMPTABLE
+SQL SECURITY DEFINER
+VIEW sentinel_observability.column_metadata AS
+SELECT
+    TABLE_SCHEMA AS table_schema,
+    TABLE_NAME AS table_name,
+    COLUMN_NAME AS column_name,
+    ORDINAL_POSITION AS ordinal_position,
+    DATA_TYPE AS data_type,
+    COLUMN_TYPE AS column_type,
+    IS_NULLABLE AS is_nullable,
+    COLUMN_KEY AS column_key,
+    EXTRA AS extra
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys');
+
+CREATE ALGORITHM = TEMPTABLE
+SQL SECURITY DEFINER
+VIEW sentinel_observability.index_metadata AS
+SELECT
+    TABLE_SCHEMA AS table_schema,
+    TABLE_NAME AS table_name,
+    INDEX_NAME AS index_name,
+    NON_UNIQUE AS non_unique,
+    SEQ_IN_INDEX AS seq_in_index,
+    COLUMN_NAME AS column_name,
+    INDEX_TYPE AS index_type
+FROM information_schema.STATISTICS
+WHERE TABLE_SCHEMA NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys');
+
 GRANT SELECT ON sentinel_observability.table_metadata
+TO 'sentinel_monitor'@'127.0.0.1';
+
+GRANT SELECT ON sentinel_observability.column_metadata
+TO 'sentinel_monitor'@'127.0.0.1';
+
+GRANT SELECT ON sentinel_observability.index_metadata
 TO 'sentinel_monitor'@'127.0.0.1';
 ```
 
@@ -145,17 +185,34 @@ Depois configure:
 
 ```dotenv
 SENTINEL_MYSQL_METADATA_VIEW=sentinel_observability.table_metadata
+SENTINEL_MYSQL_COLUMN_METADATA_VIEW=sentinel_observability.column_metadata
+SENTINEL_MYSQL_INDEX_METADATA_VIEW=sentinel_observability.index_metadata
 ```
 
-O nome aceita estritamente `schema.view` com letras, números, `_` ou `$`; não é
-concatenado input arbitrário. A view deve ter exatamente as sete colunas do
-exemplo. `auto_increment`, `create_time` e `update_time` ficam `null` nessa fonte.
+Os nomes aceitam estritamente `schema.view` com letras, números, `_` ou `$`; não
+são derivados de parâmetros da API. Cada view deve manter os aliases mostrados
+no exemplo. Na fonte de tabelas, `auto_increment`, `create_time` e `update_time`
+ficam `null`. A view de colunas omite deliberadamente `COLUMN_DEFAULT`: defaults
+podem conter informação operacional ou sensível, portanto a API devolve
+`default: null` e a interface mostra “Não exposto”.
+
+`SQL SECURITY DEFINER` faz a consulta subjacente usar os privilégios do usuário
+definer, enquanto `sentinel_monitor` recebe `SELECT` somente nas três views. O
+DBA deve usar um definer administrativo controlado e estável, limitar a projeção
+às colunas acima e revisar a definição após upgrades. As views retornam estrutura
+do catálogo; não projetam nenhuma coluna ou registro das tabelas de aplicação.
 
 Antes de usar em produção, o DBA deve confirmar que a versão aceita a view sobre
 `information_schema`, revisar o definer e executar `SELECT` como
 `sentinel_monitor`. Se a versão/fornecedor rejeitar ou não aplicar corretamente
-o contexto do definer, deixe `SENTINEL_MYSQL_METADATA_VIEW` vazio; o Sentinel não
+o contexto do definer, deixe as variáveis de view vazias; o Sentinel tenta as
+fontes padrão de `information_schema`, reporta indisponibilidade por seção e não
 força a solução nem cria tabela materializada.
+
+Colunas e índices são coletados em lote junto do catálogo, no máximo a cada 30
+segundos. Não há uma consulta de metadata por tabela. Índices compostos preservam
+`SEQ_IN_INDEX`; a interface mostra a posição e não afirma que um índice resolve
+uma query.
 
 ## API, paginação e cache
 
@@ -171,6 +228,9 @@ Endpoints novos:
 
 - `GET /api/database/query-digests`
 - `GET /api/database/table-activity`
+- `GET /api/database/query-digests/{digest}`
+- `GET /api/database/tables/{schema}/{table}`
+- `GET /api/database/tables/{schema}/{table}/queries`
 
 Catálogo, conexões e insights aceitam filtro, ordenação e páginas de 25, 50 ou
 100 itens; o backend limita `page_size` a 100. Digests usam `COUNT`, `LIMIT` e
@@ -182,6 +242,34 @@ a cada 30 segundos. Digests e I/O usam polling de 20 segundos e cache curto por
 combinação de filtros, impedindo consultas duplicadas de múltiplos renders. Não
 há Redis, banco histórico, Elasticsearch ou persistência local.
 
+O detalhe de tabela é resolvido contra a whitelist do catálogo já coletado;
+`schema` e `table` da URL nunca são interpolados em SQL. O detalhe de digest usa
+filtro parametrizado pelo hash. A correlação “queries que utilizam esta tabela”
+analisa em memória uma página candidata limitada a 100 digests, sem consulta por
+linha e sem varredura global pesada.
+
+## Análise estrutural dos digests
+
+O backend usa SQLGlot no dialeto MySQL para construir uma AST somente a partir do
+`DIGEST_TEXT` sanitizado. O parser não recebe conexão e o fluxo nunca executa a
+query, `EXPLAIN` ou `EXPLAIN ANALYZE`. Estruturas são armazenadas em um cache LRU
+em memória, limitado a 512 digests/hashes.
+
+Quando suportado pelo statement, a análise retorna tipo, schemas, tabelas,
+aliases, colunas selecionadas, condições de `WHERE`, tipo/condição dos `JOINs`,
+`GROUP BY`, `ORDER BY`, `LIMIT`, presença de subqueries e nomes de CTEs. Aliases
+são resolvidos apenas quando apontam para uma tabela identificada; referências
+sem qualificador não são atribuídas por suposição. `SELECT *` continua sendo `*`.
+`COMMIT`, `ROLLBACK`, `BEGIN`/transação, `SET` e `USE` são “não aplicáveis”, não
+falhas. SQL específico não reconhecido degrada somente a estrutura e mantém as
+métricas do digest visíveis.
+
+Os filtros de tabela e coluna na análise operam sobre a estrutura parseada da
+página já carregada. A correlação inversa usa as referências parseadas para abrir
+a tabela. Para `WHERE` e `JOIN`, o backend compara colunas resolvidas com a
+metadata de índices disponível e apenas informa correspondências, preservando a
+ordem de índices compostos. Ele nunca recomenda nem cria índice.
+
 ## Segurança das queries
 
 `SHOW FULL PROCESSLIST` nunca é devolvido em formato bruto. Strings, números,
@@ -190,8 +278,11 @@ statements com termos de credencial ou escapes ambíguos são ocultados por
 completo. A preview de conexão tem no máximo 240 caracteres.
 
 Para analytics, a fonte principal é `DIGEST_TEXT`, que já normaliza literais. O
-Sentinel ainda aplica a mesma sanitização defensiva e limita a 500 caracteres.
-Não lê `events_statements_history`, bind parameters ou dados de linhas.
+Sentinel ainda substitui strings, números, hexadecimais e comentários antes do
+parse e limita a 500 caracteres. A AST substitui qualquer literal remanescente
+por `?`. Assim, `WHERE id = ?` não permite descobrir qual ID foi consultado — isso
+é intencional. O Sentinel não lê `events_statements_history`, bind parameters ou
+dados de linhas.
 
 ## Diagnóstico manual somente leitura
 
@@ -202,15 +293,19 @@ SHOW GLOBAL VARIABLES LIKE 'version';
 SHOW PROCESSLIST;
 SELECT * FROM performance_schema.events_statements_summary_by_digest LIMIT 1;
 SELECT * FROM performance_schema.table_io_waits_summary_by_table LIMIT 1;
+SELECT * FROM sentinel_observability.table_metadata LIMIT 1;
+SELECT * FROM sentinel_observability.column_metadata LIMIT 1;
+SELECT * FROM sentinel_observability.index_metadata LIMIT 1;
 ```
 
 Falha de uma consulta é isolada. Catálogo sem visibilidade, digest sem permissão
 ou I/O ausente não derruba overview, gráficos, process list nem outras seções.
-As capabilities `catalog_visibility`, `processlist`, `statement_digest` e
-`table_io_stats` refletem o que foi efetivamente acessível na execução atual.
+As capabilities `catalog_visibility`, `column_metadata`, `index_metadata`,
+`processlist`, `statement_digest` e `table_io_stats` refletem o que foi
+efetivamente acessível na execução atual.
 
 ## Validação focada
 
-Em `backend`, execute apenas a classe de testes de observabilidade expandida e,
-quando necessário, os testes de endpoint Database. Eles usam mocks do driver e
-não conectam ao MySQL real nem alteram privilégios.
+Em `backend`, execute somente `python -m unittest
+tests.test_database_inspection -v` para o parser/cache/correlação. Os testes não
+conectam ao MySQL real nem alteram privilégios.

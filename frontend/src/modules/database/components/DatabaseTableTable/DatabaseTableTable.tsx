@@ -6,11 +6,12 @@ import { DatabaseSortableHeader } from '../DatabaseSortableHeader/DatabaseSortab
 
 export type DatabaseTableSort = 'schema' | 'table' | 'engine' | 'rows_estimate' | 'data_bytes' | 'index_bytes' | 'total_bytes' | 'data_free_bytes';
 
-export function DatabaseTableTable({ tables, sort, direction, onSort }: {
+export function DatabaseTableTable({ tables, sort, direction, onSort, onSelect }: {
   tables: readonly DatabaseTableItem[];
   sort: DatabaseTableSort;
   direction: 'asc' | 'desc';
   onSort: (field: DatabaseTableSort) => void;
+  onSelect: (schema: string, table: string) => void;
 }) {
   return <div className={styles.scroll} role='region' aria-label='Catálogo de tabelas' tabIndex={0}>
     <table className={styles.table}>
@@ -24,15 +25,17 @@ export function DatabaseTableTable({ tables, sort, direction, onSort }: {
         <DatabaseSortableHeader field='index_bytes' current={sort} direction={direction} onSort={onSort} numeric>Índices</DatabaseSortableHeader>
         <DatabaseSortableHeader field='total_bytes' current={sort} direction={direction} onSort={onSort} numeric>Total</DatabaseSortableHeader>
         <DatabaseSortableHeader field='data_free_bytes' current={sort} direction={direction} onSort={onSort} numeric>Livre</DatabaseSortableHeader>
+        <th scope='col'>Atividade</th>
       </tr></thead>
       <tbody>{tables.map((row) => <tr key={`${row.schema}.${row.table}`}>
-        <td>{row.schema}</td><td><code className={styles.name}>{row.table}</code></td>
+        <td>{row.schema}</td><td><button type='button' className={styles.linkButton} onClick={() => onSelect(row.schema, row.table)}><code>{row.table}</code></button></td>
         <td>{row.engine ?? '—'}</td>
         <td className={styles.numeric}>{row.rows_estimate === null ? '—' : formatNumber(row.rows_estimate)}</td>
         <td className={styles.numeric}>{formatBytes(row.data_bytes)}</td>
         <td className={styles.numeric}>{formatBytes(row.index_bytes)}</td>
         <td className={styles.numeric}>{formatBytes(row.total_bytes)}</td>
         <td className={styles.numeric}>{formatBytes(row.data_free_bytes)}</td>
+        <td><button type='button' className={styles.actionButton} onClick={() => onSelect(row.schema, row.table)}>Ver detalhes</button></td>
       </tr>)}</tbody>
     </table>
   </div>;

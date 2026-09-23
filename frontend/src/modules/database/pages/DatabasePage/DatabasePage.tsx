@@ -14,14 +14,17 @@ import { DatabaseConnectionsExplorer } from '../../components/DatabaseConnection
 import explorerStyles from '../../components/DatabaseExplorer/DatabaseExplorer.module.css';
 import { DatabasePagination } from '../../components/DatabasePagination/DatabasePagination';
 import { DatabaseQueryExplorer } from '../../components/DatabaseQueryExplorer/DatabaseQueryExplorer';
+import { DatabaseQueryDetails } from '../../components/DatabaseQueryDetails/DatabaseQueryDetails';
 import { DatabaseSchemaTable } from '../../components/DatabaseSchemaTable/DatabaseSchemaTable';
 import { DatabaseTableActivity } from '../../components/DatabaseTableActivity/DatabaseTableActivity';
+import { DatabaseTableDetails } from '../../components/DatabaseTableDetails/DatabaseTableDetails';
 import { DatabaseTablesExplorer } from '../../components/DatabaseTablesExplorer/DatabaseTablesExplorer';
 import { formatBytes, formatRate, formatUptime } from '../../helpers/database-format';
 import { useDatabasePageData, useDatabaseResource } from '../../hooks/use-database-page-data';
 import type { DatabaseProcessParameters } from '../../queries/get-database-processes/get-database-processes.query';
 import type { DatabaseQueryDigestParameters } from '../../queries/get-database-query-digests/get-database-query-digests.model';
 import type { DatabaseSchemaParameters } from '../../queries/get-database-schemas/get-database-schemas.query';
+import type { DatabaseSchemaItem } from '../../queries/get-database-schemas/get-database-schemas.model';
 import type { DatabaseTableParameters } from '../../queries/get-database-tables/get-database-tables.query';
 import type { DatabaseTableActivityParameters } from '../../queries/get-database-table-activity/get-database-table-activity.model';
 import type { DatabaseStatus } from '../../queries/get-database-overview/get-database-overview.model';
@@ -43,6 +46,9 @@ export function DatabasePage() {
   const [currentQueryParameters, setCurrentQueryParameters] = useState<DatabaseProcessParameters>({ onlyRunning: true, sort: 'running_seconds', direction: 'desc', page: 1, pageSize: 25 });
   const [digestParameters, setDigestParameters] = useState<DatabaseQueryDigestParameters>({ sort: 'total_ms', direction: 'desc', page: 1, pageSize: 25 });
   const [activityParameters, setActivityParameters] = useState<DatabaseTableActivityParameters>({ sort: 'operations', direction: 'desc', page: 1, pageSize: 25 });
+  const [selectedSchema, setSelectedSchema] = useState<DatabaseSchemaItem | null>(null);
+  const [selectedTable, setSelectedTable] = useState<{ schema: string; table: string } | null>(null);
+  const [selectedDigest, setSelectedDigest] = useState<string | null>(null);
 
   const { overview: overviewResource, timeseries: timeseriesResource } = useDatabasePageData();
   const schemaStream = useMemo(() => databaseMonitoringService.watchSchemas(schemaParameters), [schemaParameters]);
@@ -108,11 +114,16 @@ export function DatabasePage() {
 
       <Panel title='Bancos' description={schemas.data?.message ?? 'Aguardando catálogo'}>
         <div className={explorerStyles.filters}><label className={explorerStyles.field}>Busca por banco<input value={schemaParameters.search ?? ''} onChange={(event) => setSchemaParameters({ ...schemaParameters, search: event.target.value, page: 1 })} /></label>{schemas.updating && <span className={explorerStyles.updating}>Atualizando…</span>}</div>
-        {schemas.data?.status === 'available' && schemas.data.items.length ? <><DatabaseSchemaTable schemas={schemas.data.items} sort={schemaSort} direction={schemaDirection} onSort={(field) => setSchemaParameters({ ...schemaParameters, sort: field, direction: schemaSort === field && schemaDirection === 'desc' ? 'asc' : 'desc', page: 1 })} /><DatabasePagination page={schemas.data.page} pageSize={schemas.data.page_size} total={schemas.data.total} totalPages={schemas.data.total_pages} onPage={(page) => setSchemaParameters({ ...schemaParameters, page })} onPageSize={(pageSize) => setSchemaParameters({ ...schemaParameters, page: 1, pageSize })} /></> : <p className={explorerStyles.compactEmpty}>{schemas.data?.message ?? 'Aguardando primeira coleta do catálogo.'}</p>}
+        {schemas.data?.status === 'available' && schemas.data.items.length ? <><DatabaseSchemaTable schemas={schemas.data.items} sort={schemaSort} direction={schemaDirection} onSort={(field) => setSchemaParameters({ ...schemaParameters, sort: field, direction: schemaSort === field && schemaDirection === 'desc' ? 'asc' : 'desc', page: 1 })} onSelect={(schema) => { setSelectedSchema(schema); setSelectedTable(null); setTableParameters({ ...tableParameters, schema: schema.schema, page: 1 }); }} /><DatabasePagination page={schemas.data.page} pageSize={schemas.data.page_size} total={schemas.data.total} totalPages={schemas.data.total_pages} onPage={(page) => setSchemaParameters({ ...schemaParameters, page })} onPageSize={(pageSize) => setSchemaParameters({ ...schemaParameters, page: 1, pageSize })} /></> : <p className={explorerStyles.compactEmpty}>{schemas.data?.message ?? 'Aguardando primeira coleta do catálogo.'}</p>}
       </Panel>
 
-      <Panel title='Tabelas' description={tables.data?.message ?? 'Aguardando catálogo'}>
-        {tables.data?.status === 'available' ? <DatabaseTablesExplorer data={tables.data} updating={tables.updating} parameters={tableParameters} schemas={schemaNames} onChange={setTableParameters} /> : <p className={explorerStyles.compactEmpty}>{tables.data?.message ?? 'Aguardando primeira coleta do catálogo.'}</p>}
+      <Panel title={selectedSchema ? `Tabelas do banco ${selectedSchema.schema}` : 'Tabelas'} description={tables.data?.message ?? 'Aguardando catálogo'}>
+        {selectedSchema && <div className={explorerStyles.detailsGrid}>{[
+          ['Banco', selectedSchema.schema], ['Tabelas', formatNumber(selectedSchema.tables)], ['Dados', formatBytes(selectedSchema.data_bytes)],
+          ['Índices', formatBytes(selectedSchema.index_bytes)], ['Total', formatBytes(selectedSchema.total_bytes)], ['Livre', formatBytes(selectedSchema.data_free_bytes)],
+        ].map(([label, value]) => <div className={explorerStyles.card} key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>}
+        {tables.data?.status === 'available' ? <DatabaseTablesExplorer data={tables.data} updating={tables.updating} parameters={tableParameters} schemas={schemaNames} onChange={(parameters) => { setTableParameters(parameters); if (parameters.schema !== selectedSchema?.schema) setSelectedSchema(null); }} onSelect={(schema, table) => setSelectedTable({ schema, table })} /> : <p className={explorerStyles.compactEmpty}>{tables.data?.message ?? 'Aguardando primeira coleta do catálogo.'}</p>}
+        {selectedTable && <DatabaseTableDetails schema={selectedTable.schema} table={selectedTable.table} onClose={() => setSelectedTable(null)} onQueryDetails={setSelectedDigest} />}
       </Panel>
 
       <Panel title='Atividade por tabela' description={tableActivity.data?.message ?? 'Consultando Performance Schema'}>
@@ -124,7 +135,8 @@ export function DatabasePage() {
       </Panel>
 
       <Panel title='Análise de queries' description={digests.data?.message ?? 'Consultando Performance Schema'}>
-        {digests.data?.status === 'available' ? <DatabaseQueryExplorer data={digests.data} updating={digests.updating} parameters={digestParameters} schemas={schemaNames} onChange={setDigestParameters} /> : <p className={explorerStyles.compactEmpty}>{digests.data?.message ?? 'Aguardando consulta.'}</p>}
+        {digests.data?.status === 'available' ? <DatabaseQueryExplorer data={digests.data} updating={digests.updating} parameters={digestParameters} schemas={schemaNames} onChange={setDigestParameters} onDetails={setSelectedDigest} /> : <p className={explorerStyles.compactEmpty}>{digests.data?.message ?? 'Aguardando consulta.'}</p>}
+        {selectedDigest && <DatabaseQueryDetails digest={selectedDigest} onClose={() => setSelectedDigest(null)} onTable={(schema, table) => { setSelectedDigest(null); setSelectedTable({ schema, table }); setTableParameters({ ...tableParameters, schema, page: 1 }); }} />}
       </Panel>
 
       <Panel title='Queries em execução' description='Por padrão, somente execução real; Sleep é sempre identificado como conexão ociosa.'>

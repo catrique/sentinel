@@ -6,11 +6,12 @@ import { DatabaseSortableHeader } from '../DatabaseSortableHeader/DatabaseSortab
 
 type Sort = 'schema' | 'tables' | 'data_bytes' | 'index_bytes' | 'total_bytes' | 'data_free_bytes';
 
-export function DatabaseSchemaTable({ schemas, sort, direction, onSort }: {
+export function DatabaseSchemaTable({ schemas, sort, direction, onSort, onSelect }: {
   schemas: readonly DatabaseSchemaItem[];
   sort: Sort;
   direction: 'asc' | 'desc';
   onSort: (field: Sort) => void;
+  onSelect: (schema: DatabaseSchemaItem) => void;
 }) {
   return <div className={styles.scroll} role='region' aria-label='Bancos visíveis' tabIndex={0}>
     <table className={styles.table}>
@@ -25,7 +26,7 @@ export function DatabaseSchemaTable({ schemas, sort, direction, onSort }: {
         <th scope='col' className={styles.numeric}>% monitorado</th>
       </tr></thead>
       <tbody>{schemas.map((row) => <tr key={row.schema}>
-        <td><code className={styles.name}>{row.schema}</code></td>
+        <td><button type='button' className={styles.linkButton} onClick={() => onSelect(row)}><code>{row.schema}</code></button></td>
         <td className={styles.numeric}>{formatNumber(row.tables)}</td>
         <td className={styles.numeric}>{formatBytes(row.data_bytes)}</td>
         <td className={styles.numeric}>{formatBytes(row.index_bytes)}</td>

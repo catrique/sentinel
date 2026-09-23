@@ -42,5 +42,7 @@ export interface DatabaseOverview {
     processlist: boolean;
     statement_digest: boolean;
     table_io_stats: boolean;
+    column_metadata: boolean;
+    index_metadata: boolean;
   };
 }

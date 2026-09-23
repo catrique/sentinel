@@ -13,6 +13,8 @@ class MysqlCapabilities(BaseModel):
     processlist: bool = False
     statement_digest: bool = False
     table_io_stats: bool = False
+    column_metadata: bool = False
+    index_metadata: bool = False
 
 
 class MysqlServerMetrics(BaseModel):
@@ -193,6 +195,8 @@ class DatabaseQueryDigest(BaseModel):
     warnings: int | None = Field(default=None, ge=0)
     first_seen: datetime | None = None
     last_seen: datetime | None = None
+    referenced_tables: list[str] = Field(default_factory=list)
+    referenced_columns: list[str] = Field(default_factory=list)
 
 
 class DatabaseQueryDigestsResponse(BaseModel):
@@ -226,3 +230,104 @@ class DatabaseTableActivityResponse(BaseModel):
     page_size: int = Field(default=25, ge=1, le=100)
     total: int = Field(default=0, ge=0)
     total_pages: int = Field(default=0, ge=0)
+
+
+class DatabaseColumnMetadata(BaseModel):
+    name: str
+    ordinal_position: int = Field(ge=1)
+    data_type: str
+    column_type: str
+    nullable: bool
+    default: str | None = None
+    primary_key: bool
+    auto_increment: bool
+
+
+class DatabaseIndexColumn(BaseModel):
+    name: str
+    position: int = Field(ge=1)
+
+
+class DatabaseIndexMetadata(BaseModel):
+    name: str
+    index_type: str | None = None
+    unique: bool
+    columns: list[DatabaseIndexColumn]
+
+
+class DatabaseQueryTableReference(BaseModel):
+    schema_name: str | None = Field(
+        default=None, validation_alias='schema', serialization_alias='schema'
+    )
+    table: str
+    alias: str | None = None
+
+
+class DatabaseQueryAlias(BaseModel):
+    alias: str
+    schema_name: str | None = Field(
+        default=None, validation_alias='schema', serialization_alias='schema'
+    )
+    table: str
+
+
+class DatabaseQueryColumnReference(BaseModel):
+    name: str
+    qualifier: str | None = None
+    resolved_table: str | None = None
+    expression: str
+
+
+class DatabaseQueryCondition(BaseModel):
+    expression: str
+    resolved_expression: str
+    columns: list[DatabaseQueryColumnReference]
+
+
+class DatabaseQueryJoin(BaseModel):
+    join_type: str
+    table: DatabaseQueryTableReference | None = None
+    condition: DatabaseQueryCondition | None = None
+
+
+class DatabaseQueryStructure(BaseModel):
+    status: Literal['available', 'not_applicable', 'unavailable']
+    message: str
+    statement_type: str | None = None
+    schemas: list[str] = Field(default_factory=list)
+    tables: list[DatabaseQueryTableReference] = Field(default_factory=list)
+    aliases: list[DatabaseQueryAlias] = Field(default_factory=list)
+    selected_columns: list[DatabaseQueryColumnReference] = Field(default_factory=list)
+    where_conditions: list[DatabaseQueryCondition] = Field(default_factory=list)
+    joins: list[DatabaseQueryJoin] = Field(default_factory=list)
+    group_by: list[str] = Field(default_factory=list)
+    order_by: list[str] = Field(default_factory=list)
+    limit: str | None = None
+    has_subqueries: bool = False
+    ctes: list[str] = Field(default_factory=list)
+
+
+class DatabaseRelatedIndex(BaseModel):
+    column: str
+    resolved_table: str | None = None
+    index_name: str
+    index_columns: list[str]
+
+
+class DatabaseQueryDigestDetailResponse(BaseModel):
+    status: SectionStatus
+    message: str
+    digest: DatabaseQueryDigest | None = None
+    structure: DatabaseQueryStructure | None = None
+    related_indexes: list[DatabaseRelatedIndex] = Field(default_factory=list)
+
+
+class DatabaseTableDetailResponse(BaseModel):
+    status: SectionStatus
+    message: str
+    table: DatabaseTableItem | None = None
+    columns: list[DatabaseColumnMetadata] = Field(default_factory=list)
+    indexes: list[DatabaseIndexMetadata] = Field(default_factory=list)
+    activity: DatabaseTableActivityItem | None = None
+    columns_status: SectionStatus
+    indexes_status: SectionStatus

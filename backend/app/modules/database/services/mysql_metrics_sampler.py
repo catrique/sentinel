@@ -10,11 +10,15 @@ from app.core.config import Settings
 from app.modules.database.collectors.mysql_metrics_collector import MysqlMetricsCollector
 from app.modules.database.queries.database_schema import (
     DatabaseConnectionSummary,
+    DatabaseIndexColumn,
+    DatabaseIndexMetadata,
     DatabaseOverviewResponse,
     DatabaseProcessesResponse,
     DatabaseQueryDigestsResponse,
+    DatabaseQueryDigestDetailResponse,
     DatabaseSchemasResponse,
     DatabaseTableActivityResponse,
+    DatabaseTableDetailResponse,
     DatabaseTablesResponse,
     DatabaseTimeseriesResponse,
     MysqlBufferPoolMetrics,
@@ -28,6 +32,7 @@ from app.modules.database.queries.database_schema import (
 from app.modules.database.services.mysql_client import MysqlClient, MysqlClientError
 from app.modules.database.services.mysql_diagnostics import MysqlDiagnostics
 from app.modules.database.services.mysql_process_monitor import MysqlProcessMonitor
+from app.modules.database.services.mysql_query_analyzer import MysqlQueryAnalyzer
 
 logger = logging.getLogger(__name__)
 CATALOG_INTERVAL_SECONDS = 30.0
@@ -42,12 +47,14 @@ class MysqlMetricsSampler:
         client: MysqlClient,
         collector: MysqlMetricsCollector,
         process_monitor: MysqlProcessMonitor,
+        query_analyzer: MysqlQueryAnalyzer | None = None,
     ) -> None:
         self._enabled = settings.mysql_enabled
         self._interval_seconds = settings.mysql_sample_interval_seconds
         self._client = client
         self._collector = collector
         self._process_monitor = process_monitor
+        self._query_analyzer = query_analyzer or MysqlQueryAnalyzer()
         self._diagnostics = MysqlDiagnostics()
         self._lock = threading.Lock()
         self._insights_lock = threading.Lock()
@@ -59,6 +66,8 @@ class MysqlMetricsSampler:
         self._last_catalog_time: float | None = None
         self._schemas: tuple[dict, ...] | None = None
         self._tables: tuple[dict, ...] | None = None
+        self._columns: tuple[dict, ...] | None = None
+        self._indexes: tuple[dict, ...] | None = None
         self._processes: tuple[dict, ...] | None = None
         self._processes_message = 'Aguardando primeira amostra.'
         self._insights_cache: dict[tuple, tuple[float, Any]] = {}
@@ -149,9 +158,13 @@ class MysqlMetricsSampler:
                 self._last_catalog_time = now
                 self._schemas = raw.schemas
                 self._tables = raw.tables
+                self._columns = raw.columns
+                self._indexes = raw.indexes
                 self._overview.capabilities.catalog_visibility = bool(
                     raw.schemas or raw.tables
                 )
+                self._overview.capabilities.column_metadata = raw.columns is not None
+                self._overview.capabilities.index_metadata = raw.indexes is not None
 
     def _record_failure(
         self, status: str, message: str, process: MysqlProcessMetrics | None = None
@@ -161,7 +174,7 @@ class MysqlMetricsSampler:
                 logger.info('MySQL monitoring status=%s', status)
             self._overview = self._empty_overview(status, message)
             self._overview.process = process
-            self._schemas = self._tables = self._processes = None
+            self._schemas = self._tables = self._columns = self._indexes = self._processes = None
             self._processes_message = message
             self._last_catalog_time = None
             self._previous_counters = None
@@ -330,10 +343,40 @@ class MysqlMetricsSampler:
                 )
             else:
                 items, total = result
+                enriched_items = []
+                for item in items:
+                    enriched = dict(item)
+                    structure = self._query_analyzer.analyze(
+                        enriched['query'], enriched.get('digest')
+                    )
+                    enriched['referenced_tables'] = sorted({
+                        (
+                            f'{reference.schema_name}.{reference.table}'
+                            if reference.schema_name else reference.table
+                        )
+                        for reference in structure.tables
+                    })
+                    enriched['referenced_columns'] = sorted({
+                        column.name
+                        for column in (
+                            structure.selected_columns
+                            + [
+                                condition_column
+                                for condition in structure.where_conditions
+                                for condition_column in condition.columns
+                            ]
+                            + [
+                                join_column
+                                for join in structure.joins if join.condition
+                                for join_column in join.condition.columns
+                            ]
+                        )
+                    })
+                    enriched_items.append(enriched)
                 response = DatabaseQueryDigestsResponse(
                     status='available',
                     message='Digests normalizados acumulados desde o início/reset do Performance Schema.',
-                    items=list(items), page=page, page_size=page_size, total=total,
+                    items=enriched_items, page=page, page_size=page_size, total=total,
                     total_pages=self._total_pages(total, page_size),
                 )
             self._store_insight(key, response)
@@ -375,6 +418,177 @@ class MysqlMetricsSampler:
             with self._lock:
                 self._overview.capabilities.table_io_stats = response.status == 'available'
             return response.model_copy(deep=True)
+
+    def get_table_detail(self, schema: str, table: str) -> DatabaseTableDetailResponse:
+        with self._lock:
+            matched = next(
+                (
+                    item for item in (self._tables or ())
+                    if item['schema'].casefold() == schema.casefold()
+                    and item['table'].casefold() == table.casefold()
+                ),
+                None,
+            )
+            if matched is None:
+                return DatabaseTableDetailResponse(
+                    status='unavailable',
+                    message='Tabela não encontrada na metadata visível ao monitor.',
+                    columns_status='unavailable', indexes_status='unavailable',
+                )
+            actual_schema, actual_table = matched['schema'], matched['table']
+            columns = [
+                item for item in (self._columns or ())
+                if item['schema'] == actual_schema and item['table'] == actual_table
+            ]
+            indexes = self._group_indexes(actual_schema, actual_table)
+            columns_status = 'available' if self._columns is not None else 'unavailable'
+            indexes_status = 'available' if self._indexes is not None else 'unavailable'
+
+        activity_response = self.get_table_activity(
+            search=actual_table, schema=actual_schema, sort='operations',
+            direction='desc', page=1, page_size=100,
+        )
+        activity = next(
+            (
+                item for item in activity_response.items
+                if item.schema_name == actual_schema and item.table == actual_table
+            ),
+            None,
+        )
+        return DatabaseTableDetailResponse(
+            status='available',
+            message='Detalhes restritos à metadata visível ao usuário de monitoramento.',
+            table=matched,
+            columns=columns,
+            indexes=indexes,
+            activity=activity,
+            columns_status=columns_status,
+            indexes_status=indexes_status,
+        )
+
+    def get_query_digest_detail(self, digest: str) -> DatabaseQueryDigestDetailResponse:
+        key = ('digest-detail', digest)
+        cached = self._cached_insight(key)
+        if cached is not None:
+            return cached
+        with self._insights_lock:
+            cached = self._cached_insight(key)
+            if cached is not None:
+                return cached
+            result = self._client.collect_query_digests(
+                search=None, schema=None, sort='total_ms', direction='desc',
+                page=1, page_size=1, errors_only=False, digest=digest,
+            )
+            if result is None:
+                response = DatabaseQueryDigestDetailResponse(
+                    status='unavailable',
+                    message='Detalhe do digest indisponível por permissão/configuração.',
+                )
+            elif not result[0]:
+                response = DatabaseQueryDigestDetailResponse(
+                    status='unavailable', message='Digest não encontrado.'
+                )
+            else:
+                item = result[0][0]
+                structure = self._query_analyzer.analyze(item['query'], digest)
+                with self._lock:
+                    indexes = self._all_grouped_indexes()
+                response = DatabaseQueryDigestDetailResponse(
+                    status='available',
+                    message='Análise estática do SQL normalizado; nenhum statement foi executado.',
+                    digest=item,
+                    structure=structure,
+                    related_indexes=self._query_analyzer.correlate_indexes(
+                        structure, indexes, item.get('schema')
+                    ),
+                )
+            self._store_insight(key, response)
+            return response.model_copy(deep=True)
+
+    def get_table_queries(
+        self, schema: str, table: str, page: int, page_size: int
+    ) -> DatabaseQueryDigestsResponse:
+        with self._lock:
+            matched = next(
+                (
+                    item for item in (self._tables or ())
+                    if item['schema'].casefold() == schema.casefold()
+                    and item['table'].casefold() == table.casefold()
+                ),
+                None,
+            )
+        if matched is None:
+            return DatabaseQueryDigestsResponse(
+                status='unavailable', message='Tabela não encontrada na metadata visível.',
+                items=[], page=page, page_size=page_size,
+            )
+        actual_schema, actual_table = matched['schema'], matched['table']
+        candidates = self.get_query_digests(
+            search=actual_table, schema=None, sort='total_ms', direction='desc',
+            page=1, page_size=100, errors_only=False,
+        )
+        if candidates.status != 'available':
+            return DatabaseQueryDigestsResponse(
+                status=candidates.status, message=candidates.message,
+                items=[], page=page, page_size=page_size,
+            )
+        related = []
+        for item in candidates.items:
+            structure = self._query_analyzer.analyze(item.query, item.digest)
+            if any(
+                reference.table.casefold() == actual_table.casefold()
+                and (
+                    (
+                        reference.schema_name is not None
+                        and reference.schema_name.casefold() == actual_schema.casefold()
+                    )
+                    or (
+                        reference.schema_name is None
+                        and item.schema_name is not None
+                        and item.schema_name.casefold() == actual_schema.casefold()
+                    )
+                )
+                for reference in structure.tables
+            ):
+                related.append(item)
+        total = len(related)
+        start = (page - 1) * page_size
+        return DatabaseQueryDigestsResponse(
+            status='available',
+            message='Digests relacionados por análise estática da página candidata.',
+            items=related[start:start + page_size],
+            page=page, page_size=page_size, total=total,
+            total_pages=self._total_pages(total, page_size),
+        )
+
+    def _group_indexes(self, schema: str, table: str) -> list[DatabaseIndexMetadata]:
+        grouped: dict[str, list[dict]] = {}
+        for item in self._indexes or ():
+            if item['schema'] == schema and item['table'] == table:
+                grouped.setdefault(item['index_name'], []).append(item)
+        return [
+            DatabaseIndexMetadata(
+                name=name,
+                index_type=sorted(rows, key=lambda row: row['position'])[0]['index_type'],
+                unique=all(row['unique'] for row in rows),
+                columns=[
+                    DatabaseIndexColumn(name=row['column'], position=row['position'])
+                    for row in sorted(rows, key=lambda row: row['position'])
+                ],
+            )
+            for name, rows in grouped.items()
+        ]
+
+    def _all_grouped_indexes(
+        self,
+    ) -> dict[tuple[str, str], list[DatabaseIndexMetadata]]:
+        keys = {
+            (item['schema'], item['table']) for item in (self._indexes or ())
+        }
+        return {
+            (schema.casefold(), table.casefold()): self._group_indexes(schema, table)
+            for schema, table in keys
+        }
 
     def _cached_insight(self, key: tuple) -> Any | None:
         cached = self._insights_cache.get(key)

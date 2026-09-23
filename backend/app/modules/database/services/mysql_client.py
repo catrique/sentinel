@@ -45,6 +45,11 @@ SQL_PRIVATE_TOKENS = re.compile(
     r'|`(?:``|[^`])*(?:`|\Z)|/\*.*?(?:\*/|\Z)|--[^\r\n]*|#[^\r\n]*',
     re.DOTALL,
 )
+DIGEST_PRIVATE_TOKENS = re.compile(
+    r"'(?:''|\\.|[^'\\])*(?:'|\Z)|\"(?:\"\"|\\.|[^\"\\])*(?:\"|\Z)"
+    r'|/\*.*?(?:\*/|\Z)|--[^\r\n]*|#[^\r\n]*',
+    re.DOTALL,
+)
 HEX_LITERAL = re.compile(r'\b0x[0-9a-f]+\b', re.IGNORECASE)
 CONNECTION_ERROR_CODES = {1040, 1927, 2002, 2003, 2006, 2013, 2055, 4031}
 
@@ -64,6 +69,8 @@ class MysqlClient:
         self._password = settings.mysql_password.get_secret_value()
         self._connect_timeout = settings.mysql_connect_timeout
         self._metadata_view = settings.mysql_metadata_view
+        self._column_metadata_view = settings.mysql_column_metadata_view
+        self._index_metadata_view = settings.mysql_index_metadata_view
         self._diagnostics = MysqlDiagnostics()
 
     def collect(self, *, include_catalog: bool) -> MysqlRawSample:
@@ -116,11 +123,15 @@ class MysqlClient:
                     processes, processes_message = self._processes(cursor)
                     schemas = self._schemas(cursor) if include_catalog else None
                     tables = self._tables(cursor) if include_catalog else None
+                    columns = self._columns(cursor) if include_catalog else None
+                    indexes = self._indexes(cursor) if include_catalog else None
                     return MysqlRawSample(
                         status=status,
                         variables=variables,
                         schemas=schemas,
                         tables=tables,
+                        columns=columns,
+                        indexes=indexes,
                         processes=processes,
                         processes_message=processes_message,
                     )
@@ -244,6 +255,82 @@ class MysqlClient:
             },
         )
 
+    def _columns(self, cursor) -> tuple[dict, ...] | None:
+        if self._column_metadata_view:
+            schema_name, view_name = self._column_metadata_view.split('.', 1)
+            source = f'`{schema_name}`.`{view_name}`'
+            columns = {
+                'schema': 'table_schema', 'table': 'table_name',
+                'name': 'column_name', 'position': 'ordinal_position',
+                'data_type': 'data_type', 'column_type': 'column_type',
+                'nullable': 'is_nullable', 'key': 'column_key', 'extra': 'extra',
+            }
+        else:
+            source = 'information_schema.COLUMNS'
+            columns = {
+                'schema': 'TABLE_SCHEMA', 'table': 'TABLE_NAME',
+                'name': 'COLUMN_NAME', 'position': 'ORDINAL_POSITION',
+                'data_type': 'DATA_TYPE', 'column_type': 'COLUMN_TYPE',
+                'nullable': 'IS_NULLABLE', 'key': 'COLUMN_KEY', 'extra': 'EXTRA',
+            }
+        rows = self._fetch_rows(
+            cursor,
+            f"""
+            SELECT {columns['schema']} AS `schema`, {columns['table']} AS `table`,
+                   {columns['name']} AS `name`, {columns['position']} AS ordinal_position,
+                   {columns['data_type']} AS data_type,
+                   {columns['column_type']} AS column_type,
+                   {columns['nullable']} AS is_nullable,
+                   {columns['key']} AS column_key, {columns['extra']} AS extra
+            FROM {source}
+            WHERE {columns['schema']} NOT IN (%s, %s, %s, %s)
+            ORDER BY {columns['schema']}, {columns['table']}, {columns['position']}
+            """,
+            INTERNAL_SCHEMAS,
+            operation='catalog.columns',
+        )
+        return tuple(self._normalize_column(row) for row in rows) if rows is not None else None
+
+    def _indexes(self, cursor) -> tuple[dict, ...] | None:
+        if self._index_metadata_view:
+            schema_name, view_name = self._index_metadata_view.split('.', 1)
+            source = f'`{schema_name}`.`{view_name}`'
+            columns = {
+                'schema': 'table_schema', 'table': 'table_name',
+                'name': 'index_name', 'non_unique': 'non_unique',
+                'position': 'seq_in_index', 'column': 'column_name',
+                'type': 'index_type',
+            }
+        else:
+            source = 'information_schema.STATISTICS'
+            columns = {
+                'schema': 'TABLE_SCHEMA', 'table': 'TABLE_NAME',
+                'name': 'INDEX_NAME', 'non_unique': 'NON_UNIQUE',
+                'position': 'SEQ_IN_INDEX', 'column': 'COLUMN_NAME',
+                'type': 'INDEX_TYPE',
+            }
+        rows = self._fetch_rows(
+            cursor,
+            f"""
+            SELECT {columns['schema']} AS `schema`, {columns['table']} AS `table`,
+                   {columns['name']} AS index_name,
+                   {columns['non_unique']} AS non_unique,
+                   {columns['position']} AS seq_in_index,
+                   {columns['column']} AS column_name,
+                   {columns['type']} AS index_type
+            FROM {source}
+            WHERE {columns['schema']} NOT IN (%s, %s, %s, %s)
+            ORDER BY {columns['schema']}, {columns['table']},
+                     {columns['name']}, {columns['position']}
+            """,
+            INTERNAL_SCHEMAS,
+            operation='catalog.indexes',
+        )
+        return tuple(
+            item for row in (rows or ())
+            if (item := self._normalize_index_row(row)) is not None
+        ) if rows is not None else None
+
     def _processes(self, cursor) -> tuple[tuple[dict, ...] | None, str]:
         rows = self._fetch_rows(cursor, 'SHOW FULL PROCESSLIST', operation='processlist')
         if rows is None:
@@ -299,6 +386,20 @@ class MysqlClient:
         return normalized[:max_length]
 
     @staticmethod
+    def sanitize_digest_text(value: Any, max_length: int = 500) -> str | None:
+        if not isinstance(value, str) or not value.strip():
+            return None
+        if '\\' in value or SENSITIVE_SQL.search(value):
+            return '[conteúdo sensível ocultado]'
+        normalized = DIGEST_PRIVATE_TOKENS.sub(
+            lambda match: '?' if match[0][0] in "'\"" else ' ', value
+        )
+        normalized = WHITESPACE.sub(' ', normalized).strip()
+        normalized = HEX_LITERAL.sub('?', normalized)
+        normalized = NUMBER_LITERAL.sub('?', normalized)
+        return normalized[:max_length]
+
+    @staticmethod
     def filter_internal_schemas(rows) -> tuple[dict, ...]:
         internal = {name.casefold() for name in INTERNAL_SCHEMAS}
         return tuple(
@@ -340,6 +441,38 @@ class MysqlClient:
             'update_time': row.get('update_time'),
         }
 
+    @staticmethod
+    def _normalize_column(row: dict) -> dict:
+        extra = optional_text(row.get('extra')) or ''
+        return {
+            'schema': str(row.get('schema') or ''),
+            'table': str(row.get('table') or ''),
+            'name': str(row.get('name') or ''),
+            'ordinal_position': MysqlClient._integer(row.get('ordinal_position')),
+            'data_type': optional_text(row.get('data_type')) or '',
+            'column_type': optional_text(row.get('column_type')) or '',
+            'nullable': (optional_text(row.get('is_nullable')) or '').casefold() == 'yes',
+            # COLUMN_DEFAULT is deliberately never queried.
+            'default': None,
+            'primary_key': (optional_text(row.get('column_key')) or '').casefold() == 'pri',
+            'auto_increment': 'auto_increment' in extra.casefold(),
+        }
+
+    @staticmethod
+    def _normalize_index_row(row: dict) -> dict | None:
+        column = optional_text(row.get('column_name'))
+        if not column:
+            return None
+        return {
+            'schema': str(row.get('schema') or ''),
+            'table': str(row.get('table') or ''),
+            'index_name': optional_text(row.get('index_name')) or '',
+            'unique': MysqlClient._optional_integer(row.get('non_unique')) == 0,
+            'position': MysqlClient._integer(row.get('seq_in_index')),
+            'column': column,
+            'index_type': optional_text(row.get('index_type')),
+        }
+
     def collect_query_digests(
         self,
         *,
@@ -350,6 +483,7 @@ class MysqlClient:
         page: int,
         page_size: int,
         errors_only: bool,
+        digest: str | None = None,
     ) -> tuple[tuple[dict, ...], int] | None:
         table = 'performance_schema.events_statements_summary_by_digest'
         connection = self._insights_connection()
@@ -370,6 +504,11 @@ class MysqlClient:
                     if search:
                         clauses.append('DIGEST_TEXT LIKE %s')
                         parameters.append(f'%{search}%')
+                    if digest:
+                        if 'digest' not in columns:
+                            return None
+                        clauses.append('DIGEST = %s')
+                        parameters.append(digest)
                     if errors_only:
                         if 'sum_errors' not in columns:
                             return ((), 0)
@@ -569,7 +708,7 @@ class MysqlClient:
         return {
             'schema': cls._optional_text(row.get('schema')),
             'digest': cls._optional_text(row.get('digest')),
-            'query': cls.sanitize_query(row.get('query_text'), max_length=500)
+            'query': cls.sanitize_digest_text(row.get('query_text'), max_length=500)
             or '[query normalizada indisponível]',
             'executions': executions,
             'timing': {

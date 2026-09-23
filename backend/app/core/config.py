@@ -56,6 +56,8 @@ class Settings(BaseSettings):
         'mariadbd',
     )
     mysql_metadata_view: str | None = None
+    mysql_column_metadata_view: str | None = None
+    mysql_index_metadata_view: str | None = None
     username: str
     password_hash: SecretStr = Field(min_length=1)
     secret_key: SecretStr = Field(min_length=32)
@@ -86,7 +88,12 @@ class Settings(BaseSettings):
     def parse_string_lists(cls, value: Any) -> tuple[str, ...]:
         return parse_csv(value)
 
-    @field_validator('mysql_metadata_view', mode='before')
+    @field_validator(
+        'mysql_metadata_view',
+        'mysql_column_metadata_view',
+        'mysql_index_metadata_view',
+        mode='before',
+    )
     @classmethod
     def validate_mysql_metadata_view(cls, value: Any) -> str | None:
         if value is None or (isinstance(value, str) and not value.strip()):

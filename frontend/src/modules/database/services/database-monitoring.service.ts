@@ -15,10 +15,15 @@ import type { DatabaseProcesses } from '../queries/get-database-processes/get-da
 import { GetDatabaseProcessesQuery, type DatabaseProcessParameters } from '../queries/get-database-processes/get-database-processes.query';
 import type { DatabaseQueryDigests, DatabaseQueryDigestParameters } from '../queries/get-database-query-digests/get-database-query-digests.model';
 import { GetDatabaseQueryDigestsQuery } from '../queries/get-database-query-digests/get-database-query-digests.query';
+import type { DatabaseQueryDigestDetail } from '../queries/get-database-query-digest-detail/get-database-query-digest-detail.model';
+import { GetDatabaseQueryDigestDetailQuery } from '../queries/get-database-query-digest-detail/get-database-query-digest-detail.query';
 import type { DatabaseSchemas } from '../queries/get-database-schemas/get-database-schemas.model';
 import { GetDatabaseSchemasQuery, type DatabaseSchemaParameters } from '../queries/get-database-schemas/get-database-schemas.query';
 import type { DatabaseTableActivity, DatabaseTableActivityParameters } from '../queries/get-database-table-activity/get-database-table-activity.model';
 import { GetDatabaseTableActivityQuery } from '../queries/get-database-table-activity/get-database-table-activity.query';
+import type { DatabaseTableDetail } from '../queries/get-database-table-detail/get-database-table-detail.model';
+import { GetDatabaseTableDetailQuery } from '../queries/get-database-table-detail/get-database-table-detail.query';
+import { GetDatabaseTableQueriesQuery } from '../queries/get-database-table-queries/get-database-table-queries.query';
 import type { DatabaseTables } from '../queries/get-database-tables/get-database-tables.model';
 import { GetDatabaseTablesQuery, type DatabaseTableParameters } from '../queries/get-database-tables/get-database-tables.query';
 import type { DatabaseTimeseries } from '../queries/get-database-timeseries/get-database-timeseries.model';
@@ -63,6 +68,15 @@ export class DatabaseMonitoringService {
   }
   watchTableActivity(parameters: DatabaseTableActivityParameters = {}): Observable<DatabasePollingEvent<DatabaseTableActivity>> {
     return this.poll(() => queriesHandler.handle(new GetDatabaseTableActivityQuery(parameters)), INSIGHTS_INTERVAL_MS);
+  }
+  watchTableDetail(schema: string, table: string): Observable<DatabasePollingEvent<DatabaseTableDetail>> {
+    return this.poll(() => queriesHandler.handle(new GetDatabaseTableDetailQuery(schema, table)), CATALOG_INTERVAL_MS);
+  }
+  watchTableQueries(schema: string, table: string): Observable<DatabasePollingEvent<DatabaseQueryDigests>> {
+    return this.poll(() => queriesHandler.handle(new GetDatabaseTableQueriesQuery(schema, table)), INSIGHTS_INTERVAL_MS);
+  }
+  watchQueryDigestDetail(digest: string): Observable<DatabasePollingEvent<DatabaseQueryDigestDetail>> {
+    return this.poll(() => queriesHandler.handle(new GetDatabaseQueryDigestDetailQuery(digest)), INSIGHTS_INTERVAL_MS);
   }
 
   private poll<T>(

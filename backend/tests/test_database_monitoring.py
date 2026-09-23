@@ -71,6 +71,8 @@ class MysqlConnectionFixture:
             ],
             'schemas': [],
             'tables': [],
+            'columns': [],
+            'indexes': [],
         }
         self.cursor = MagicMock()
         self.cursor.__enter__.return_value = self.cursor
@@ -91,6 +93,10 @@ class MysqlConnectionFixture:
             section = 'processes'
         elif sql.lstrip().startswith('SELECT') and 'FROM information_schema.TABLES' in sql:
             section = 'schemas' if 'GROUP BY' in sql else 'tables'
+        elif sql.lstrip().startswith('SELECT') and 'FROM information_schema.COLUMNS' in sql:
+            section = 'columns'
+        elif sql.lstrip().startswith('SELECT') and 'FROM information_schema.STATISTICS' in sql:
+            section = 'indexes'
         else:
             raise AssertionError('Unexpected monitoring statement')
         result = self.results[section]

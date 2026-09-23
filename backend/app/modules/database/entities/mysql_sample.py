@@ -7,5 +7,7 @@ class MysqlRawSample:
     variables: dict[str, str | None]
     schemas: tuple[dict, ...] | None
     tables: tuple[dict, ...] | None
+    columns: tuple[dict, ...] | None
+    indexes: tuple[dict, ...] | None
     processes: tuple[dict, ...] | None
     processes_message: str

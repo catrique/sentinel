@@ -4,12 +4,13 @@ import styles from '../DatabaseExplorer/DatabaseExplorer.module.css';
 import { DatabasePagination } from '../DatabasePagination/DatabasePagination';
 import { DatabaseTableTable, type DatabaseTableSort } from '../DatabaseTableTable/DatabaseTableTable';
 
-export function DatabaseTablesExplorer({ data, updating, parameters, schemas, onChange }: {
+export function DatabaseTablesExplorer({ data, updating, parameters, schemas, onChange, onSelect }: {
   data: DatabaseTables;
   updating: boolean;
   parameters: DatabaseTableParameters;
   schemas: readonly string[];
   onChange: (parameters: DatabaseTableParameters) => void;
+  onSelect: (schema: string, table: string) => void;
 }) {
   const update = (changes: Partial<DatabaseTableParameters>) => onChange({ ...parameters, ...changes, page: changes.page ?? 1 });
   const sort = parameters.sort ?? 'total_bytes';
@@ -25,7 +26,7 @@ export function DatabaseTablesExplorer({ data, updating, parameters, schemas, on
       </select></label>
       {updating && <span className={styles.updating}>Atualizando…</span>}
     </div>
-    {data.items.length ? <DatabaseTableTable tables={data.items} sort={sort} direction={direction} onSort={onSort} /> : <p className={styles.compactEmpty}>Nenhuma tabela corresponde aos filtros.</p>}
+    {data.items.length ? <DatabaseTableTable tables={data.items} sort={sort} direction={direction} onSort={onSort} onSelect={onSelect} /> : <p className={styles.compactEmpty}>Nenhuma tabela corresponde aos filtros.</p>}
     <DatabasePagination page={data.page} pageSize={data.page_size} total={data.total} totalPages={data.total_pages} onPage={(page) => update({ page })} onPageSize={(pageSize) => update({ pageSize })} />
   </>;
 }

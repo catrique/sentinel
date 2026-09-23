@@ -11,6 +11,8 @@ export interface DatabaseQueryDigestItem {
   warnings: number | null;
   first_seen: string | null;
   last_seen: string | null;
+  referenced_tables: string[];
+  referenced_columns: string[];
 }
 
 export interface DatabaseQueryDigests {
@@ -31,4 +33,6 @@ export interface DatabaseQueryDigestParameters {
   page?: number;
   pageSize?: number;
   errorsOnly?: boolean;
+  table?: string;
+  column?: string;
 }
