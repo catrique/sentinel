@@ -13,6 +13,7 @@ export function useDatabaseOverview() {
           setError(databaseErrorMessage(event.error));
           return;
         }
+        if (event.kind === 'refreshing') return;
         setOverview(event.data);
         setError(null);
       },

@@ -1,4 +1,5 @@
 import { Database } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { DetailList } from '../../../../shared/components/DetailList/DetailList';
 import { EmptyState } from '../../../../shared/components/EmptyState/EmptyState';
 import { LoadingState } from '../../../../shared/components/LoadingState/LoadingState';
@@ -9,12 +10,22 @@ import { StatusBadge } from '../../../../shared/components/StatusBadge/StatusBad
 import { TimeSeriesChart } from '../../../../shared/components/TimeSeriesChart/TimeSeriesChart';
 import { formatNumber } from '../../../../shared/utils/format';
 import { BufferPoolPanel } from '../../components/BufferPoolPanel/BufferPoolPanel';
-import { DatabaseProcessTable } from '../../components/DatabaseProcessTable/DatabaseProcessTable';
+import { DatabaseConnectionsExplorer } from '../../components/DatabaseConnectionsExplorer/DatabaseConnectionsExplorer';
+import explorerStyles from '../../components/DatabaseExplorer/DatabaseExplorer.module.css';
+import { DatabasePagination } from '../../components/DatabasePagination/DatabasePagination';
+import { DatabaseQueryExplorer } from '../../components/DatabaseQueryExplorer/DatabaseQueryExplorer';
 import { DatabaseSchemaTable } from '../../components/DatabaseSchemaTable/DatabaseSchemaTable';
-import { DatabaseTableTable } from '../../components/DatabaseTableTable/DatabaseTableTable';
+import { DatabaseTableActivity } from '../../components/DatabaseTableActivity/DatabaseTableActivity';
+import { DatabaseTablesExplorer } from '../../components/DatabaseTablesExplorer/DatabaseTablesExplorer';
 import { formatBytes, formatRate, formatUptime } from '../../helpers/database-format';
-import { useDatabasePageData } from '../../hooks/use-database-page-data';
+import { useDatabasePageData, useDatabaseResource } from '../../hooks/use-database-page-data';
+import type { DatabaseProcessParameters } from '../../queries/get-database-processes/get-database-processes.query';
+import type { DatabaseQueryDigestParameters } from '../../queries/get-database-query-digests/get-database-query-digests.model';
+import type { DatabaseSchemaParameters } from '../../queries/get-database-schemas/get-database-schemas.query';
+import type { DatabaseTableParameters } from '../../queries/get-database-tables/get-database-tables.query';
+import type { DatabaseTableActivityParameters } from '../../queries/get-database-table-activity/get-database-table-activity.model';
 import type { DatabaseStatus } from '../../queries/get-database-overview/get-database-overview.model';
+import { databaseMonitoringService } from '../../services/database-monitoring.service';
 import styles from './DatabasePage.module.css';
 
 const statusPresentation: Record<DatabaseStatus, { label: string; tone: 'success' | 'danger' | 'warning' | 'neutral' }> = {
@@ -23,105 +34,102 @@ const statusPresentation: Record<DatabaseStatus, { label: string; tone: 'success
   unavailable: { label: 'Indisponível', tone: 'warning' },
   disabled: { label: 'Desativado', tone: 'neutral' },
 };
-
-const chartTime = new Intl.DateTimeFormat('pt-BR', {
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-});
+const chartTime = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 export function DatabasePage() {
-  const { overview, timeseries, schemas, tables, processes, error } =
-    useDatabasePageData();
+  const [schemaParameters, setSchemaParameters] = useState<DatabaseSchemaParameters>({ sort: 'total_bytes', direction: 'desc', page: 1, pageSize: 25 });
+  const [tableParameters, setTableParameters] = useState<DatabaseTableParameters>({ sort: 'total_bytes', direction: 'desc', page: 1, pageSize: 25 });
+  const [connectionParameters, setConnectionParameters] = useState<DatabaseProcessParameters>({ sort: 'running_seconds', direction: 'desc', page: 1, pageSize: 25 });
+  const [currentQueryParameters, setCurrentQueryParameters] = useState<DatabaseProcessParameters>({ onlyRunning: true, sort: 'running_seconds', direction: 'desc', page: 1, pageSize: 25 });
+  const [digestParameters, setDigestParameters] = useState<DatabaseQueryDigestParameters>({ sort: 'total_ms', direction: 'desc', page: 1, pageSize: 25 });
+  const [activityParameters, setActivityParameters] = useState<DatabaseTableActivityParameters>({ sort: 'operations', direction: 'desc', page: 1, pageSize: 25 });
 
-  if (!overview) {
-    return (
-      <PageContainer title='Banco de dados' description='Capacidade, desempenho e atividade da camada de dados.'>
-        {error ? <EmptyState title='Monitoramento indisponível' description={error} /> : <LoadingState message='Consultando monitoramento MySQL...' />}
-      </PageContainer>
-    );
-  }
+  const { overview: overviewResource, timeseries: timeseriesResource } = useDatabasePageData();
+  const schemaStream = useMemo(() => databaseMonitoringService.watchSchemas(schemaParameters), [schemaParameters]);
+  const tableStream = useMemo(() => databaseMonitoringService.watchTables(tableParameters), [tableParameters]);
+  const connectionStream = useMemo(() => databaseMonitoringService.watchProcesses(connectionParameters), [connectionParameters]);
+  const currentQueryStream = useMemo(() => databaseMonitoringService.watchProcesses(currentQueryParameters), [currentQueryParameters]);
+  const digestStream = useMemo(() => databaseMonitoringService.watchQueryDigests(digestParameters), [digestParameters]);
+  const activityStream = useMemo(() => databaseMonitoringService.watchTableActivity(activityParameters), [activityParameters]);
+  const schemas = useDatabaseResource(schemaStream);
+  const tables = useDatabaseResource(tableStream);
+  const connections = useDatabaseResource(connectionStream);
+  const currentQueries = useDatabaseResource(currentQueryStream);
+  const digests = useDatabaseResource(digestStream);
+  const tableActivity = useDatabaseResource(activityStream);
+  const overview = overviewResource.data;
+  const timeseries = timeseriesResource.data;
+
+  if (!overview) return <PageContainer title='Banco de dados' description='Capacidade, desempenho e atividade da camada de dados.'>
+    {overviewResource.error ? <EmptyState title='Monitoramento indisponível' description={overviewResource.error} /> : <LoadingState message='Consultando monitoramento MySQL...' />}
+  </PageContainer>;
 
   const status = statusPresentation[overview.status];
   const instanceDescription = overview.status === 'online'
     ? `Versão ${overview.server.version ?? '—'} · Uptime ${formatUptime(overview.server.uptime_seconds)}`
-    : overview.status === 'offline'
-      ? 'Não foi possível conectar ao servidor.'
-      : overview.status === 'unavailable'
-        ? 'Não foi possível coletar as métricas.'
-        : overview.message;
-  const queryPoints = (timeseries?.items ?? []).flatMap((point) => point.queries_per_second === null ? [] : [{
-    label: chartTime.format(new Date(point.timestamp)),
-    value: point.queries_per_second,
-  }]);
-  const connectionPoints = (timeseries?.items ?? []).flatMap((point) => point.connections === null ? [] : [{
-    label: chartTime.format(new Date(point.timestamp)),
-    value: point.connections,
-  }]);
+    : overview.message;
+  const queryPoints = (timeseries?.items ?? []).flatMap((point) => point.queries_per_second === null ? [] : [{ label: chartTime.format(new Date(point.timestamp)), value: point.queries_per_second }]);
+  const connectionPoints = (timeseries?.items ?? []).flatMap((point) => point.connections === null ? [] : [{ label: chartTime.format(new Date(point.timestamp)), value: point.connections }]);
+  const schemaNames = schemas.data?.items.map((item) => item.schema) ?? [];
+  const resourceError = overviewResource.error ?? timeseriesResource.error ?? schemas.error ?? tables.error ?? connections.error ?? digests.error ?? tableActivity.error;
+  const schemaSort = schemaParameters.sort ?? 'total_bytes';
+  const schemaDirection = schemaParameters.direction ?? 'desc';
 
-  return (
-    <PageContainer title='Banco de dados' description='Capacidade, desempenho e atividade da camada de dados.'>
-      {error && <p className={styles.error}>{error}</p>}
-      <div className={styles.instance}>
-        <span className={styles.icon}><Database size={21} aria-hidden='true' /></span>
-        <div>
-          <h2>MySQL</h2>
-          <p>{instanceDescription}</p>
-        </div>
-        <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+  return <PageContainer title='Banco de dados' description='Capacidade, desempenho e atividade da camada de dados.'>
+    {resourceError && <p className={styles.error}>{resourceError}</p>}
+    <div className={styles.instance}>
+      <span className={styles.icon}><Database size={21} aria-hidden='true' /></span>
+      <div><h2>MySQL</h2><p>{instanceDescription}</p></div>
+      {overviewResource.updating && <span className={styles.updating}>Atualizando…</span>}
+      <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+    </div>
+
+    {overview.status === 'disabled' ? <EmptyState title='Monitoramento do MySQL não configurado' description='Ative SENTINEL_MYSQL_ENABLED e configure o usuário de monitoramento no backend.' /> : <>
+      <MetricGrid metrics={[
+        { label: 'Queries/s', value: formatRate(overview.queries.per_second), description: 'Taxa desde a amostra anterior' },
+        { label: 'Conexões', value: overview.connections.current === null ? '—' : formatNumber(overview.connections.current), unit: overview.connections.max === null ? undefined : `/ ${formatNumber(overview.connections.max)}`, description: overview.connections.usage_percent === null ? 'Capacidade indisponível' : `${overview.connections.usage_percent}% da capacidade`, progress: overview.connections.usage_percent ?? undefined },
+        { label: 'CPU', value: formatRate(overview.process?.cpu_percent ?? null), unit: overview.process?.cpu_percent != null ? '%' : undefined, description: overview.process ? `${overview.process.name} · PID ${overview.process.pid}` : 'Processo não identificado' },
+        { label: 'RAM', value: overview.process ? formatBytes(overview.process.memory_bytes) : '—', description: 'Memória residente do processo' },
+        { label: 'Slow Queries', value: overview.queries.slow_queries_total === null ? '—' : formatNumber(overview.queries.slow_queries_total), description: 'Contador global acumulado', tone: overview.queries.slow_queries_total === null ? undefined : overview.queries.slow_queries_total > 0 ? 'warning' : 'success' },
+      ]} />
+
+      <div className={styles.charts}>
+        <Panel title='Queries por segundo' description='Janela recente em memória'>{queryPoints.length ? <TimeSeriesChart points={queryPoints} label='Queries por segundo' unit='queries/s' /> : <p className={explorerStyles.compactEmpty}>São necessárias duas amostras válidas.</p>}</Panel>
+        <Panel title='Conexões' description='Conexões abertas na janela recente'>{connectionPoints.length ? <TimeSeriesChart points={connectionPoints} label='Conexões' unit='conexões' /> : <p className={explorerStyles.compactEmpty}>Aguardando amostras válidas.</p>}</Panel>
       </div>
 
-      {overview.status === 'disabled' ? (
-        <EmptyState title='Monitoramento do MySQL não configurado' description='Ative SENTINEL_MYSQL_ENABLED e configure o usuário de monitoramento no backend.' />
-      ) : (
-        <>
-          <MetricGrid metrics={[
-            { label: 'Queries/s', value: formatRate(overview.queries.per_second), description: 'Taxa desde a amostra anterior' },
-            { label: 'Conexões', value: overview.connections.current === null ? '—' : formatNumber(overview.connections.current), unit: overview.connections.max === null ? undefined : `/ ${formatNumber(overview.connections.max)}`, description: overview.connections.usage_percent === null ? 'Capacidade indisponível' : `${overview.connections.usage_percent}% da capacidade`, progress: overview.connections.usage_percent ?? undefined },
-            { label: 'CPU', value: formatRate(overview.process?.cpu_percent ?? null), unit: overview.process?.cpu_percent != null ? '%' : undefined, description: overview.process ? `${overview.process.name} · PID ${overview.process.pid}` : 'Processo não identificado' },
-            { label: 'RAM', value: overview.process ? formatBytes(overview.process.memory_bytes) : '—', description: 'Memória residente do processo' },
-            { label: 'Slow Queries', value: overview.queries.slow_queries_total === null ? '—' : formatNumber(overview.queries.slow_queries_total), description: 'Contador global acumulado', tone: overview.queries.slow_queries_total === null ? undefined : overview.queries.slow_queries_total > 0 ? 'warning' : 'success' },
-          ]} />
+      <Panel title='Atividade' description='Taxas calculadas entre snapshots do status global'><DetailList items={[
+        { label: 'SELECTs/s', value: formatRate(overview.queries.selects_per_second) }, { label: 'INSERTs/s', value: formatRate(overview.queries.inserts_per_second) },
+        { label: 'UPDATEs/s', value: formatRate(overview.queries.updates_per_second) }, { label: 'DELETEs/s', value: formatRate(overview.queries.deletes_per_second) },
+        { label: 'Conexões em execução', value: overview.connections.running === null ? '—' : formatNumber(overview.connections.running) }, { label: 'Conexões abortadas', value: overview.connections.aborted === null ? '—' : formatNumber(overview.connections.aborted) },
+        { label: 'Recebido/s', value: formatBytes(overview.network.received_bytes_per_second) }, { label: 'Enviado/s', value: formatBytes(overview.network.sent_bytes_per_second) },
+      ]} /></Panel>
+      <Panel title='InnoDB Buffer Pool' description='Uso informado pelos contadores oficiais do InnoDB'><BufferPoolPanel bufferPool={overview.buffer_pool} /></Panel>
 
-          <div className={styles.charts}>
-            <Panel title='Queries por segundo' description='Janela recente em memória'>
-              {queryPoints.length ? <TimeSeriesChart points={queryPoints} label='Queries por segundo' unit='queries/s' /> : <EmptyState title='Taxa indisponível' description='São necessárias duas amostras válidas do contador.' />}
-            </Panel>
-            <Panel title='Conexões' description='Conexões abertas na janela recente'>
-              {connectionPoints.length ? <TimeSeriesChart points={connectionPoints} label='Conexões' unit='conexões' /> : <EmptyState title='Conexões indisponíveis' description='Aguardando amostras válidas do contador de conexões.' />}
-            </Panel>
-          </div>
+      <Panel title='Bancos' description={schemas.data?.message ?? 'Aguardando catálogo'}>
+        <div className={explorerStyles.filters}><label className={explorerStyles.field}>Busca por banco<input value={schemaParameters.search ?? ''} onChange={(event) => setSchemaParameters({ ...schemaParameters, search: event.target.value, page: 1 })} /></label>{schemas.updating && <span className={explorerStyles.updating}>Atualizando…</span>}</div>
+        {schemas.data?.status === 'available' && schemas.data.items.length ? <><DatabaseSchemaTable schemas={schemas.data.items} sort={schemaSort} direction={schemaDirection} onSort={(field) => setSchemaParameters({ ...schemaParameters, sort: field, direction: schemaSort === field && schemaDirection === 'desc' ? 'asc' : 'desc', page: 1 })} /><DatabasePagination page={schemas.data.page} pageSize={schemas.data.page_size} total={schemas.data.total} totalPages={schemas.data.total_pages} onPage={(page) => setSchemaParameters({ ...schemaParameters, page })} onPageSize={(pageSize) => setSchemaParameters({ ...schemaParameters, page: 1, pageSize })} /></> : <p className={explorerStyles.compactEmpty}>{schemas.data?.message ?? 'Aguardando primeira coleta do catálogo.'}</p>}
+      </Panel>
 
-          <Panel title='Atividade' description='Taxas calculadas entre snapshots do status global'>
-            <DetailList items={[
-              { label: 'SELECTs/s', value: formatRate(overview.queries.selects_per_second) },
-              { label: 'INSERTs/s', value: formatRate(overview.queries.inserts_per_second) },
-              { label: 'UPDATEs/s', value: formatRate(overview.queries.updates_per_second) },
-              { label: 'DELETEs/s', value: formatRate(overview.queries.deletes_per_second) },
-              { label: 'Conexões em execução', value: overview.connections.running === null ? '—' : formatNumber(overview.connections.running) },
-              { label: 'Conexões abortadas', value: overview.connections.aborted === null ? '—' : formatNumber(overview.connections.aborted) },
-              { label: 'Recebido/s', value: formatBytes(overview.network.received_bytes_per_second) },
-              { label: 'Enviado/s', value: formatBytes(overview.network.sent_bytes_per_second) },
-            ]} />
-          </Panel>
+      <Panel title='Tabelas' description={tables.data?.message ?? 'Aguardando catálogo'}>
+        {tables.data?.status === 'available' ? <DatabaseTablesExplorer data={tables.data} updating={tables.updating} parameters={tableParameters} schemas={schemaNames} onChange={setTableParameters} /> : <p className={explorerStyles.compactEmpty}>{tables.data?.message ?? 'Aguardando primeira coleta do catálogo.'}</p>}
+      </Panel>
 
-          <Panel title='InnoDB Buffer Pool' description='Uso informado pelos contadores oficiais do InnoDB'>
-            <BufferPoolPanel bufferPool={overview.buffer_pool} />
-          </Panel>
+      <Panel title='Atividade por tabela' description={tableActivity.data?.message ?? 'Consultando Performance Schema'}>
+        {tableActivity.data?.status === 'available' ? <DatabaseTableActivity data={tableActivity.data} updating={tableActivity.updating} parameters={activityParameters} schemas={schemaNames} onChange={setActivityParameters} /> : <p className={explorerStyles.compactEmpty}>{tableActivity.data?.message ?? 'Aguardando consulta.'}</p>}
+      </Panel>
 
-          <Panel title='Bancos' description={schemas?.message ?? 'Aguardando catálogo'}>
-            {schemas?.status === 'available' && schemas.items.length ? <DatabaseSchemaTable schemas={schemas.items} /> : <EmptyState title='Bancos indisponíveis' description={schemas?.message ?? 'Aguardando primeira coleta do catálogo.'} />}
-          </Panel>
+      <Panel title='Conexões abertas' description={connections.data?.message ?? 'Aguardando process list'}>
+        {connections.data?.status === 'available' ? <DatabaseConnectionsExplorer data={connections.data} updating={connections.updating} parameters={connectionParameters} onChange={setConnectionParameters} /> : <p className={explorerStyles.compactEmpty}>{connections.data?.message ?? 'Aguardando primeira coleta.'}</p>}
+      </Panel>
 
-          <Panel title='Maiores tabelas' description={tables?.message ?? 'Aguardando catálogo'}>
-            {tables?.status === 'available' && tables.items.length ? <DatabaseTableTable tables={tables.items} /> : <EmptyState title='Tabelas indisponíveis' description={tables?.message ?? 'Aguardando primeira coleta do catálogo.'} />}
-          </Panel>
+      <Panel title='Análise de queries' description={digests.data?.message ?? 'Consultando Performance Schema'}>
+        {digests.data?.status === 'available' ? <DatabaseQueryExplorer data={digests.data} updating={digests.updating} parameters={digestParameters} schemas={schemaNames} onChange={setDigestParameters} /> : <p className={explorerStyles.compactEmpty}>{digests.data?.message ?? 'Aguardando consulta.'}</p>}
+      </Panel>
 
-          <Panel title='Queries em execução' description={processes?.message ?? 'Aguardando process list'}>
-            {processes?.status === 'available' && processes.items.length ? <DatabaseProcessTable processes={processes.items} /> : <EmptyState title={processes?.status === 'available' ? 'Nenhuma query em execução' : 'Process list indisponível'} description={processes?.message ?? 'Aguardando primeira coleta.'} />}
-          </Panel>
-        </>
-      )}
-    </PageContainer>
-  );
+      <Panel title='Queries em execução' description='Por padrão, somente execução real; Sleep é sempre identificado como conexão ociosa.'>
+        {currentQueries.data?.status === 'available' ? <DatabaseConnectionsExplorer data={currentQueries.data} updating={currentQueries.updating} parameters={currentQueryParameters} onChange={setCurrentQueryParameters} queriesOnly /> : <p className={explorerStyles.compactEmpty}>{currentQueries.data?.message ?? 'Aguardando primeira coleta.'}</p>}
+      </Panel>
+    </>}
+  </PageContainer>;
 }

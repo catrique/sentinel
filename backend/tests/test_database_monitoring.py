@@ -282,6 +282,102 @@ class MysqlMetricsSamplerTests(unittest.TestCase):
         self.assertIsNone(sampler.get_overview().queries.per_second)
 
 
+class MysqlExpandedObservabilityTests(unittest.TestCase):
+    def test_schema_size_fields_are_preserved_from_aggregate_query(self) -> None:
+        fixture = MysqlConnectionFixture(self)
+        fixture.results['schemas'] = [{
+            'schema': 'app', 'tables': 3, 'data_bytes': 100,
+            'index_bytes': 40, 'total_bytes': 140, 'data_free_bytes': 8,
+        }]
+        sampler = make_sampler()
+        sampler.sample_once()
+        schema = sampler.get_schemas().items[0]
+        self.assertEqual((schema.tables, schema.data_bytes, schema.index_bytes), (3, 100, 40))
+        self.assertEqual((schema.total_bytes, schema.data_free_bytes), (140, 8))
+        schema_sql = next(
+            call.args[0] for call in fixture.cursor.execute.call_args_list
+            if 'GROUP BY' in call.args[0]
+        )
+        self.assertIn('SUM(DATA_LENGTH)', schema_sql)
+        self.assertIn('SUM(INDEX_LENGTH)', schema_sql)
+
+    def test_table_sort_and_pagination_happen_before_response(self) -> None:
+        fixture = MysqlConnectionFixture(self)
+        fixture.results['tables'] = [
+            {'schema': 'app', 'table': 'zeta', 'total_bytes': 30},
+            {'schema': 'app', 'table': 'alpha', 'total_bytes': 10},
+            {'schema': 'app', 'table': 'middle', 'total_bytes': 20},
+        ]
+        sampler = make_sampler()
+        sampler.sample_once()
+        response = sampler.get_tables(sort='table', direction='asc', page=2, limit=1)
+        self.assertEqual(response.total, 3)
+        self.assertEqual(response.total_pages, 3)
+        self.assertEqual(response.items[0].table, 'middle')
+
+    def test_performance_schema_timer_is_converted_from_picoseconds(self) -> None:
+        self.assertEqual(MysqlClient.performance_schema_timer_to_ms(3_800_000_000), 3.8)
+        self.assertIsNone(MysqlClient.performance_schema_timer_to_ms(None))
+
+    def test_digest_text_is_defensively_sanitized(self) -> None:
+        digest = MysqlClient._normalize_digest({
+            'query_text': "SELECT * FROM users WHERE cpf='12345678900' AND id=42",
+            'executions': 2,
+        })
+        self.assertEqual(digest['query'], 'SELECT * FROM users WHERE cpf=? AND id=?')
+        self.assertNotIn('12345678900', digest['query'])
+
+    def test_missing_digest_capability_does_not_drop_overview(self) -> None:
+        MysqlConnectionFixture(self)
+        sampler = make_sampler()
+        sampler.sample_once()
+        with patch.object(sampler._client, 'collect_query_digests', return_value=None):
+            response = sampler.get_query_digests(
+                search=None, schema=None, sort='total_ms', direction='desc',
+                page=1, page_size=25, errors_only=False,
+            )
+        self.assertEqual(response.status, 'unavailable')
+        self.assertEqual(sampler.get_overview().status, 'online')
+
+    def test_processlist_classifies_sleep_separately_from_execution(self) -> None:
+        MysqlConnectionFixture(self)
+        sampler = make_sampler()
+        sampler.sample_once()
+        processes = {item.id: item for item in sampler.get_processes().items}
+        self.assertEqual(processes[7].category, 'executing')
+        self.assertEqual(processes[8].category, 'sleep')
+        self.assertIsNone(processes[8].query_preview)
+
+    def test_digest_filters_and_sort_are_forwarded_to_bounded_query(self) -> None:
+        MysqlConnectionFixture(self)
+        sampler = make_sampler()
+        sampler.sample_once()
+        parameters = {
+            'search': 'orders', 'schema': 'app', 'sort': 'errors',
+            'direction': 'desc', 'page': 2, 'page_size': 25,
+            'errors_only': True,
+        }
+        with patch.object(
+            sampler._client, 'collect_query_digests', return_value=((), 0)
+        ) as collect:
+            response = sampler.get_query_digests(**parameters)
+        collect.assert_called_once_with(**parameters)
+        self.assertEqual((response.page, response.page_size), (2, 25))
+
+    def test_missing_table_io_degrades_only_that_section(self) -> None:
+        MysqlConnectionFixture(self)
+        sampler = make_sampler()
+        sampler.sample_once()
+        with patch.object(sampler._client, 'collect_table_activity', return_value=None):
+            response = sampler.get_table_activity(
+                search=None, schema=None, sort='operations', direction='desc',
+                page=1, page_size=25,
+            )
+        self.assertEqual(response.status, 'unavailable')
+        self.assertEqual(sampler.get_processes().status, 'available')
+        self.assertEqual(sampler.get_overview().status, 'online')
+
+
 class MysqlRealResponseTests(unittest.TestCase):
     def test_dict_cursor_values_case_nulls_and_partial_processlist(self) -> None:
         fixture = MysqlConnectionFixture(self)
@@ -315,7 +411,7 @@ class MysqlRealResponseTests(unittest.TestCase):
         self.assertEqual(overview.buffer_pool.total_bytes, 131072)
         self.assertIsNone(overview.buffer_pool.usage_percent)
         self.assertEqual(len(logs.output), 1)  # Unchanged inconsistency does not spam.
-        process = sampler.get_processes().items[0]
+        process = next(item for item in sampler.get_processes().items if item.id == 5)
         self.assertEqual(process.id, 5)
         self.assertEqual(process.query_preview, 'SELECT ?')
         self.assertIsNone(process.running_seconds)
@@ -481,7 +577,7 @@ class DatabaseEndpointsTests(unittest.TestCase):
 
     def test_endpoints_require_authentication_and_disabled_state_is_safe(self) -> None:
         self.assertEqual(self.client.get('/api/database/overview').status_code, 401)
-        for path in ('overview', 'timeseries', 'schemas', 'tables', 'processes'):
+        for path in ('overview', 'timeseries', 'schemas', 'tables', 'processes', 'query-digests', 'table-activity'):
             response = self.client.get(f'/api/database/{path}', headers=self.headers)
             self.assertEqual(response.status_code, 200, path)
         self.assertEqual(
@@ -522,9 +618,10 @@ class DatabaseEndpointsTests(unittest.TestCase):
                     self.assertEqual(responses[section]['status'], 'unavailable')
                     self.assertEqual(responses[section]['items'], [])
                 self.assertEqual(responses['processes']['status'], 'available')
-                self.assertEqual(len(responses['processes']['items']), 1)
-                self.assertEqual(responses['processes']['items'][0]['user'], 'application')
-                self.assertEqual(responses['processes']['items'][0]['query_preview'], 'SELECT * FROM orders WHERE email=? AND id=?')
+                self.assertEqual(len(responses['processes']['items']), 2)
+                process = next(item for item in responses['processes']['items'] if item['id'] == 7)
+                self.assertEqual(process['user'], 'application')
+                self.assertEqual(process['query_preview'], 'SELECT * FROM orders WHERE email=? AND id=?')
 
     def test_connection_failure_api_and_logs_do_not_expose_password(self) -> None:
         password = secrets.token_urlsafe(24)

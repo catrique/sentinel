@@ -1,4 +1,5 @@
 import logging
+import re
 from functools import lru_cache
 from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
@@ -54,6 +55,7 @@ class Settings(BaseSettings):
         'mysqld',
         'mariadbd',
     )
+    mysql_metadata_view: str | None = None
     username: str
     password_hash: SecretStr = Field(min_length=1)
     secret_key: SecretStr = Field(min_length=32)
@@ -83,6 +85,16 @@ class Settings(BaseSettings):
     @classmethod
     def parse_string_lists(cls, value: Any) -> tuple[str, ...]:
         return parse_csv(value)
+
+    @field_validator('mysql_metadata_view', mode='before')
+    @classmethod
+    def validate_mysql_metadata_view(cls, value: Any) -> str | None:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        normalized = str(value).strip()
+        if not re.fullmatch(r'[A-Za-z0-9_$]+\.[A-Za-z0-9_$]+', normalized):
+            raise ValueError('Use schema.view sem crases, espaços ou caracteres especiais.')
+        return normalized
 
     @field_validator('allowed_origins')
     @classmethod

@@ -4,6 +4,7 @@ import {
   map,
   of,
   shareReplay,
+  startWith,
   timer,
   type Observable,
 } from 'rxjs';
@@ -11,18 +12,24 @@ import { queriesHandler } from '../../../shared/networking/queries/queries-handl
 import type { DatabaseOverview } from '../queries/get-database-overview/get-database-overview.model';
 import { GetDatabaseOverviewQuery } from '../queries/get-database-overview/get-database-overview.query';
 import type { DatabaseProcesses } from '../queries/get-database-processes/get-database-processes.model';
-import { GetDatabaseProcessesQuery } from '../queries/get-database-processes/get-database-processes.query';
+import { GetDatabaseProcessesQuery, type DatabaseProcessParameters } from '../queries/get-database-processes/get-database-processes.query';
+import type { DatabaseQueryDigests, DatabaseQueryDigestParameters } from '../queries/get-database-query-digests/get-database-query-digests.model';
+import { GetDatabaseQueryDigestsQuery } from '../queries/get-database-query-digests/get-database-query-digests.query';
 import type { DatabaseSchemas } from '../queries/get-database-schemas/get-database-schemas.model';
-import { GetDatabaseSchemasQuery } from '../queries/get-database-schemas/get-database-schemas.query';
+import { GetDatabaseSchemasQuery, type DatabaseSchemaParameters } from '../queries/get-database-schemas/get-database-schemas.query';
+import type { DatabaseTableActivity, DatabaseTableActivityParameters } from '../queries/get-database-table-activity/get-database-table-activity.model';
+import { GetDatabaseTableActivityQuery } from '../queries/get-database-table-activity/get-database-table-activity.query';
 import type { DatabaseTables } from '../queries/get-database-tables/get-database-tables.model';
-import { GetDatabaseTablesQuery } from '../queries/get-database-tables/get-database-tables.query';
+import { GetDatabaseTablesQuery, type DatabaseTableParameters } from '../queries/get-database-tables/get-database-tables.query';
 import type { DatabaseTimeseries } from '../queries/get-database-timeseries/get-database-timeseries.model';
 import { GetDatabaseTimeseriesQuery } from '../queries/get-database-timeseries/get-database-timeseries.query';
 
 const LIVE_INTERVAL_MS = 5_000;
 const CATALOG_INTERVAL_MS = 30_000;
+const INSIGHTS_INTERVAL_MS = 20_000;
 
 export type DatabasePollingEvent<T> =
+  | { kind: 'refreshing' }
   | { kind: 'success'; data: T }
   | { kind: 'error'; error: unknown };
 
@@ -35,18 +42,6 @@ export class DatabaseMonitoringService {
     () => queriesHandler.handle(new GetDatabaseTimeseriesQuery()),
     LIVE_INTERVAL_MS,
   );
-  private readonly schemas$ = this.poll(
-    () => queriesHandler.handle(new GetDatabaseSchemasQuery()),
-    CATALOG_INTERVAL_MS,
-  );
-  private readonly tables$ = this.poll(
-    () => queriesHandler.handle(new GetDatabaseTablesQuery()),
-    CATALOG_INTERVAL_MS,
-  );
-  private readonly processes$ = this.poll(
-    () => queriesHandler.handle(new GetDatabaseProcessesQuery()),
-    LIVE_INTERVAL_MS,
-  );
 
   watchOverview(): Observable<DatabasePollingEvent<DatabaseOverview>> {
     return this.overview$;
@@ -54,14 +49,20 @@ export class DatabaseMonitoringService {
   watchTimeseries(): Observable<DatabasePollingEvent<DatabaseTimeseries>> {
     return this.timeseries$;
   }
-  watchSchemas(): Observable<DatabasePollingEvent<DatabaseSchemas>> {
-    return this.schemas$;
+  watchSchemas(parameters: DatabaseSchemaParameters = {}): Observable<DatabasePollingEvent<DatabaseSchemas>> {
+    return this.poll(() => queriesHandler.handle(new GetDatabaseSchemasQuery(parameters)), CATALOG_INTERVAL_MS);
   }
-  watchTables(): Observable<DatabasePollingEvent<DatabaseTables>> {
-    return this.tables$;
+  watchTables(parameters: DatabaseTableParameters = {}): Observable<DatabasePollingEvent<DatabaseTables>> {
+    return this.poll(() => queriesHandler.handle(new GetDatabaseTablesQuery(parameters)), CATALOG_INTERVAL_MS);
   }
-  watchProcesses(): Observable<DatabasePollingEvent<DatabaseProcesses>> {
-    return this.processes$;
+  watchProcesses(parameters: DatabaseProcessParameters = {}): Observable<DatabasePollingEvent<DatabaseProcesses>> {
+    return this.poll(() => queriesHandler.handle(new GetDatabaseProcessesQuery(parameters)), LIVE_INTERVAL_MS);
+  }
+  watchQueryDigests(parameters: DatabaseQueryDigestParameters = {}): Observable<DatabasePollingEvent<DatabaseQueryDigests>> {
+    return this.poll(() => queriesHandler.handle(new GetDatabaseQueryDigestsQuery(parameters)), INSIGHTS_INTERVAL_MS);
+  }
+  watchTableActivity(parameters: DatabaseTableActivityParameters = {}): Observable<DatabasePollingEvent<DatabaseTableActivity>> {
+    return this.poll(() => queriesHandler.handle(new GetDatabaseTableActivityQuery(parameters)), INSIGHTS_INTERVAL_MS);
   }
 
   private poll<T>(
@@ -75,6 +76,7 @@ export class DatabaseMonitoringService {
           catchError((error: unknown) =>
             of<DatabasePollingEvent<T>>({ kind: 'error', error }),
           ),
+          startWith<DatabasePollingEvent<T>>({ kind: 'refreshing' }),
         ),
       ),
       shareReplay({ bufferSize: 1, refCount: true }),

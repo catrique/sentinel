@@ -1,31 +1,11 @@
 # Monitoramento MySQL / MariaDB com privilégio mínimo
 
-O Sentinel conecta ao MySQL somente para ler status, variáveis e metadados. Ele não executa comandos administrativos nem consulta registros das aplicações.
+O módulo Database é estritamente de observabilidade. Ele lê status, catálogo,
+process list e, quando autorizado, resumos do Performance Schema. Não executa
+queries de negócio, `EXPLAIN`, `KILL`, escrita, DDL, `FLUSH`, `RESET`, mudança de
+configuração ou reinício. O Sentinel também nunca cria usuários, views ou grants.
 
-## Usuário recomendado
-
-Configuração inicial recomendada: um usuário com autenticação e apenas `PROCESS`.
-Um administrador cria o usuário manualmente, com uma senha forte e o host de
-origem restrito. Os comandos abaixo são documentação; o Sentinel nunca executa
-`CREATE USER` ou `GRANT`:
-
-```sql
-CREATE USER 'sentinel_monitor'@'127.0.0.1'
-IDENTIFIED BY '...';
-
-GRANT PROCESS ON *.* TO 'sentinel_monitor'@'127.0.0.1';
-```
-
-Substitua `...` pela senha escolhida fora do repositório. Não são necessários
-`ALL PRIVILEGES`, `SELECT ON *.*`, privilégios de escrita/DDL, `FILE`,
-`GRANT OPTION` ou privilégios administrativos adicionais. **Não recomendamos
-`GRANT SELECT ON *.*` apenas para visualizar tamanhos de bancos.** Qualquer
-visibilidade adicional sobre schemas específicos exige uma decisão
-administrativa explícita, fora do Sentinel.
-
-## Configuração por `.env`
-
-Configure `backend/.env` no servidor e reinicie o backend:
+## Configuração
 
 ```dotenv
 SENTINEL_MYSQL_ENABLED=true
@@ -36,180 +16,201 @@ SENTINEL_MYSQL_PASSWORD=<secret>
 SENTINEL_MYSQL_CONNECT_TIMEOUT=3
 SENTINEL_MYSQL_SAMPLE_INTERVAL_SECONDS=5
 SENTINEL_MYSQL_PROCESS_NAMES=mysqld,mariadbd
+SENTINEL_MYSQL_METADATA_VIEW=
 ```
 
-`<secret>` é apenas um marcador: use a senha real exclusivamente no `.env` do
-servidor. `backend/.env.example` mantém a senha vazia e o monitoramento
-desativado. A senha é tratada como `SecretStr`; erros de conexão e de consultas
-retornam mensagens fixas, sem SQL, mensagens brutas do driver ou credenciais.
-O coletor não registra senhas nem as inclui na API.
+A senha permanece somente no `.env` do servidor e é tratada como `SecretStr`.
+Mensagens da API e logs não copiam SQL do driver, DSN ou credenciais. O cliente
+usa `PyMySQL[rsa]`; o extra instala o suporte necessário para autenticação RSA de
+`sha256_password`/`caching_sha2_password`.
 
-Instale as dependências no mesmo ambiente Python usado pelo processo do backend:
+## Níveis de acesso
 
-```sh
-cd backend
-python -m pip install -r requirements.txt
+### Nível 1 — básico (`PROCESS`)
+
+Criação e concessão são ações manuais do administrador:
+
+```sql
+CREATE USER 'sentinel_monitor'@'127.0.0.1' IDENTIFIED BY '...';
+GRANT PROCESS ON *.* TO 'sentinel_monitor'@'127.0.0.1';
 ```
 
-O requisito é `PyMySQL[rsa]==1.1.2`. O extra `rsa` instala `cryptography`,
-necessário para autenticação `sha256_password`/`caching_sha2_password` quando
-há troca RSA. Sem ele, o próprio `pymysql.connect()` pode lançar `RuntimeError`
-antes de executar qualquer consulta. Essa falha foi reproduzida durante o
-diagnóstico real; a dependência ausente não tem relação com o privilégio
-`PROCESS`. Não é preciso trocar o plugin de autenticação nem ampliar grants.
-Consulte a [instalação oficial do PyMySQL](https://pymysql.readthedocs.io/en/latest/user/installation.html).
-Após atualizar as dependências, reinicie o backend para carregar a biblioteca.
+Com o privilégio atual, o Sentinel coleta:
 
-## Métricas disponíveis
+- versão, uptime, conexões e contadores globais;
+- queries/s, slow queries, rede e InnoDB Buffer Pool;
+- CPU e RSS do processo `mysqld`/`mariadbd` via `psutil`;
+- `SHOW FULL PROCESSLIST`, incluindo conexões abertas e `Sleep`.
 
-Com esse usuário, quando suportadas pela versão do servidor:
+`PROCESS` permite enxergar threads de outros usuários. Sem ele, o servidor pode
+mostrar somente as conexões do próprio monitor. O Sentinel nunca tenta corrigir
+isso automaticamente.
 
-| Origem | Métricas |
-| --- | --- |
-| `SHOW GLOBAL VARIABLES` | `version`, `max_connections`, `innodb_page_size` |
-| `SHOW GLOBAL STATUS` | `Uptime`, `Threads_connected`, `Threads_running`, `Aborted_connects`, `Questions`/`Queries`, `Com_select`, `Com_insert`, `Com_update`, `Com_delete`, `Slow_queries`, `Bytes_received`, `Bytes_sent` |
-| Contadores globais do InnoDB | Páginas totais, de dados, sujas e livres do buffer pool; tamanhos calculados com `innodb_page_size` |
-| `SHOW FULL PROCESSLIST` + `PROCESS` | Atividade de outros usuários, tempo de execução e preview sanitizada |
-| `psutil` local | PID, nome, CPU e RSS de `mysqld`/`mariadbd` |
+Conexões são classificadas como `executing`, `sleep`, `daemon` ou `other`.
+`Sleep` é conexão ociosa e não é tratada como query lenta. O host é exibido
+exatamente como retornado pelo servidor; não há WHOIS nem reverse DNS.
 
-`SHOW GLOBAL STATUS` e as variáveis consultadas não exigem `SELECT` nas tabelas
-das aplicações. No MySQL, esses comandos exigem apenas conexão, conforme os
-manuais de [SHOW STATUS](https://dev.mysql.com/doc/refman/8.4/en/show-status.html)
-e [SHOW VARIABLES](https://dev.mysql.com/doc/refman/8.4/en/show-variables.html).
-O MariaDB também fornece os contadores por
-[SHOW GLOBAL STATUS](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-status).
+### Nível 2 — Performance Schema (opcional)
 
-O privilégio `PROCESS` permite visualizar threads de outros usuários em
-[MySQL](https://dev.mysql.com/doc/refman/8.4/en/show-processlist.html) e
-[MariaDB](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-processlist).
-Sem ele, uma consulta bem-sucedida pode mostrar apenas as próprias conexões;
-o Sentinel não tenta aumentar privilégios. Conexões em `Sleep` e a consulta do
-próprio monitor são omitidas. Literais, identificadores entre crases e comentários
-são removidos; conteúdo com indícios de credenciais ou escapes ambíguos é
-ocultado. A preview tem no máximo 240 caracteres. O módulo não oferece comandos
-`KILL`, `SET`, `ALTER`, `FLUSH` ou `RESET`.
+Os endpoints de digests e I/O testam acesso e colunas em tempo de execução.
+MySQL e MariaDB podem expor conjuntos diferentes; coluna ausente vira `null` e
+somente a seção afetada fica indisponível. Para ler tabelas do Performance Schema,
+o MySQL exige `SELECT`; privilégios de `UPDATE`/`DROP` não são necessários e não
+devem ser concedidos. Consulte as
+[características oficiais das tabelas](https://dev.mysql.com/doc/refman/8.0/en/performance-schema-table-characteristics.html).
 
-As taxas usam deltas entre amostras. A primeira amostra, um contador ausente ou
-um contador que diminuiu produz `null`, nunca um zero simulado. `Questions` é
-preferido para queries/s, com fallback para `Queries` se estiver ausente.
-Contadores InnoDB ausentes também permanecem `null`. O tamanho da página pode
-vir de `innodb_page_size` nas variáveis ou `Innodb_page_size` no status. Uma
-inconsistência transitória entre páginas livres e totais deixa o percentual
-indisponível, preservando as demais métricas.
+Se a versão instalada contiver as tabelas, o administrador pode conceder apenas:
 
-O cliente usa `DictCursor` e normaliza nomes de colunas e contadores sem
-distinção de maiúsculas/minúsculas. Linhas em tuplas, se recebidas, são mapeadas
-pela descrição do cursor. Valores `NULL`, vazios, `ON`/`OFF`, negativos,
-fracionários e não finitos não viram contadores: retornam `null`. Strings
-numéricas, inteiros, bytes e valores `Decimal` inteiros são aceitos.
+```sql
+GRANT SELECT ON performance_schema.events_statements_summary_by_digest
+TO 'sentinel_monitor'@'127.0.0.1';
 
-CPU/RAM são coletadas mesmo quando a conexão SQL falha. O processo é procurado
-por nome e, como fallback, pelo basename do executável, respeitando os nomes
-configurados (case-insensitive, sem sufixo `.exe`). Não são lidos cmdline ou env,
-nem expostos paths completos. Havendo vários candidatos, a preferência é por
-um candidato cujo pai não seja outro candidato; depois, pelo mais antigo e
-menor PID. Essa seleção é mantida até o processo sair, sem somar instâncias.
-
-PID/nome identificados são preservados se CPU ou memória forem inacessíveis;
-somente esses campos viram `null`. A primeira leitura de CPU serve de priming
-e retorna `null`; a próxima coleta periódica usa o delta do psutil, sem sleep
-na request. A RAM usa RSS em bytes. Sem processo identificável, `process` é
-`null`, sem prejudicar as métricas SQL.
-
-## Catálogo e falhas parciais
-
-`information_schema.TABLES` expõe apenas objetos visíveis ao usuário, conforme
-as [regras de privilégios do INFORMATION_SCHEMA](https://dev.mysql.com/doc/refman/8.4/en/information-schema-introduction.html).
-Com apenas `PROCESS`, os schemas/tabelas das aplicações podem não aparecer.
-O catálogo não é um inventário completo: exclui schemas internos e deriva os
-bancos das tabelas visíveis, sem listar bancos vazios. Tamanhos e contagens são
-restritos a esses objetos; linhas InnoDB são estimativas. Metadados numéricos
-ausentes permanecem `null`, inclusive totais sem informação suficiente.
-
-Cada consulta é isolada. Falhas de permissão ou suporte em status, variáveis,
-processos, schemas ou tabelas não descartam as outras seções. Os endpoints
-continuam retornando respostas controladas, com HTTP 200 para clientes autenticados:
-
-| Estado | Significado |
-| --- | --- |
-| Database `online` | Conexão ativa e ao menos uma métrica básica válida, mesmo com seções opcionais indisponíveis |
-| Database `offline` | Falha ao conectar ou perda real da conexão durante a coleta |
-| Database `unavailable` | Autenticação recusada, dependência ausente, primeira amostra pendente ou nenhuma métrica básica válida |
-| Database `disabled` | `SENTINEL_MYSQL_ENABLED=false` |
-| Seção `available` | Consulta acessível; o catálogo representa somente objetos visíveis |
-| Seção `unavailable` | Consulta recusada/não suportada, coleta indisponível ou catálogo sem objetos visíveis |
-| Seção `disabled` | Monitoramento desativado |
-
-Catálogo vazio retorna `status: unavailable` e `items: []`: sem privilégios
-adicionais, não é possível distinguir ausência real de objetos de falta de
-visibilidade. A interface mostra uma mensagem discreta, sem afirmar “0 bancos”.
-Já um `PROCESSLIST` acessível sem atividade retorna `available` e `items: []`.
-Métricas numéricas indisponíveis aparecem como `—`; valores reais de zero são
-preservados, e pontos `null` não são convertidos em zero nos gráficos.
-
-O sampler coleta a cada 5 segundos por padrão e atualiza o catálogo a cada
-30 segundos. Uma atualização de catálogo recusada ou vazia invalida os dados
-anteriores daquela seção. Uma falha de conexão limpa as seções SQL atuais e a base
-de cálculo de taxas; o histórico já coletado permanece em memória (60 amostras).
-Exemplo: status global e processos acessíveis com catálogo recusado resultam em
-overview/timeseries `online`, processos `available` e schemas/tables `unavailable`.
-
-## Diagnóstico manual
-
-No servidor do backend, conecte sem colocar a senha na linha de comando:
-
-```sh
-mysql -h 127.0.0.1 -P 3306 -u sentinel_monitor -p
+GRANT SELECT ON performance_schema.table_io_waits_summary_by_table
+TO 'sentinel_monitor'@'127.0.0.1';
 ```
 
-No prompt MySQL/MariaDB, execute apenas leituras:
+Valide antes com `SHOW TABLES FROM performance_schema LIKE ...`, pois nome,
+colunas, instrumentação habilitada e possibilidade de grant variam por produto e
+versão. O Sentinel não habilita consumers/instruments nem executa `UPDATE` nas
+tabelas `setup_*`.
+
+`events_statements_summary_by_digest` fornece query normalizada, execuções,
+tempo total/médio/máximo, linhas examinadas/retornadas, erros, warnings e, quando
+existirem, primeira/última ocorrência. Esses números são acumulados desde o
+startup ou reset do Performance Schema, não “hoje”. A documentação do
+[digest no MariaDB](https://mariadb.com/docs/server/reference/system-tables/performance-schema/performance-schema-tables/performance-schema-events_statements_summary_by_digest-table)
+descreve a mesma natureza acumulada.
+
+- **Execuções**: quantidade de statements agrupados naquele digest.
+- **Média**: custo típico por execução (`AVG_TIMER_WAIT`).
+- **Máximo**: pior execução observada (`MAX_TIMER_WAIT`).
+- **Tempo total**: custo agregado (`SUM_TIMER_WAIT`), útil para achar queries
+  rápidas que, repetidas muitas vezes, consomem grande parte do tempo.
+
+Timers do Performance Schema são picosegundos. O backend centraliza a conversão
+em `performance_schema_timer_to_ms`: `ms = ps / 1.000.000.000`; todos os campos
+da API já usam o sufixo `_ms`.
+
+`table_io_waits_summary_by_table` fornece operações, leituras, escritas,
+`INSERT`, `UPDATE`, `DELETE` e tempo acumulado por tabela. Também são contadores
+desde startup/reset, não taxas nem valores diários.
+
+### Nível 3 — metadados de schemas/tabelas
+
+`information_schema.TABLES` respeita a visibilidade do usuário. Apenas `PROCESS`
+normalmente não revela tabelas das aplicações; por isso a seção pode ficar
+indisponível mesmo com o overview online. Não recomendamos `SELECT ON *.*`.
+
+O Sentinel soma `DATA_LENGTH`, `INDEX_LENGTH` e `DATA_FREE` por schema e nunca
+executa `COUNT(*)` em tabelas de negócio. `TABLE_ROWS` é exibido como **Linhas
+estimadas**, pois é estimativa para InnoDB. Schemas internos são excluídos por
+padrão: `information_schema`, `performance_schema`, `mysql` e `sys`.
+
+Há duas alternativas manuais:
+
+1. Conceder algum privilégio somente nos schemas/tabelas cujo metadata possa ser
+   visível. Isso deve ser decidido por banco; não use um grant global por
+   conveniência.
+2. Configurar uma view administrativa dedicada, com `SQL SECURITY DEFINER`, que
+   exponha exclusivamente metadados.
+
+O MySQL documenta que uma view `SQL SECURITY DEFINER` verifica os objetos
+subjacentes com os privilégios do definer e exige do consumidor apenas o
+privilégio apropriado na view. Veja
+[CREATE VIEW](https://dev.mysql.com/doc/refman/8.4/en/create-view.html). O script
+abaixo é uma sugestão para validação manual em homologação:
+
+```sql
+CREATE DATABASE IF NOT EXISTS sentinel_observability;
+
+CREATE ALGORITHM = TEMPTABLE
+SQL SECURITY DEFINER
+VIEW sentinel_observability.table_metadata AS
+SELECT
+    TABLE_SCHEMA AS schema_name,
+    TABLE_NAME AS table_name,
+    ENGINE AS engine,
+    TABLE_ROWS AS rows_estimate,
+    DATA_LENGTH AS data_bytes,
+    INDEX_LENGTH AS index_bytes,
+    DATA_FREE AS data_free_bytes
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys');
+
+GRANT SELECT ON sentinel_observability.table_metadata
+TO 'sentinel_monitor'@'127.0.0.1';
+```
+
+Depois configure:
+
+```dotenv
+SENTINEL_MYSQL_METADATA_VIEW=sentinel_observability.table_metadata
+```
+
+O nome aceita estritamente `schema.view` com letras, números, `_` ou `$`; não é
+concatenado input arbitrário. A view deve ter exatamente as sete colunas do
+exemplo. `auto_increment`, `create_time` e `update_time` ficam `null` nessa fonte.
+
+Antes de usar em produção, o DBA deve confirmar que a versão aceita a view sobre
+`information_schema`, revisar o definer e executar `SELECT` como
+`sentinel_monitor`. Se a versão/fornecedor rejeitar ou não aplicar corretamente
+o contexto do definer, deixe `SENTINEL_MYSQL_METADATA_VIEW` vazio; o Sentinel não
+força a solução nem cria tabela materializada.
+
+## API, paginação e cache
+
+Endpoints preservados e evoluídos:
+
+- `GET /api/database/overview`
+- `GET /api/database/timeseries`
+- `GET /api/database/schemas`
+- `GET /api/database/tables`
+- `GET /api/database/processes`
+
+Endpoints novos:
+
+- `GET /api/database/query-digests`
+- `GET /api/database/table-activity`
+
+Catálogo, conexões e insights aceitam filtro, ordenação e páginas de 25, 50 ou
+100 itens; o backend limita `page_size` a 100. Digests usam `COUNT`, `LIMIT` e
+`OFFSET` no servidor e nunca retornam a tabela inteira. Nomes de coluna usados em
+`ORDER BY` vêm de allowlists, não da concatenação direta de parâmetros.
+
+Overview, timeseries e process list atualizam a cada 5 segundos. Catálogo atualiza
+a cada 30 segundos. Digests e I/O usam polling de 20 segundos e cache curto por
+combinação de filtros, impedindo consultas duplicadas de múltiplos renders. Não
+há Redis, banco histórico, Elasticsearch ou persistência local.
+
+## Segurança das queries
+
+`SHOW FULL PROCESSLIST` nunca é devolvido em formato bruto. Strings, números,
+hexadecimais, comentários e identificadores entre crases são substituídos;
+statements com termos de credencial ou escapes ambíguos são ocultados por
+completo. A preview de conexão tem no máximo 240 caracteres.
+
+Para analytics, a fonte principal é `DIGEST_TEXT`, que já normaliza literais. O
+Sentinel ainda aplica a mesma sanitização defensiva e limita a 500 caracteres.
+Não lê `events_statements_history`, bind parameters ou dados de linhas.
+
+## Diagnóstico manual somente leitura
 
 ```sql
 SHOW GLOBAL STATUS LIKE 'Uptime';
 SHOW GLOBAL STATUS LIKE 'Threads_connected';
-SHOW GLOBAL STATUS LIKE 'Queries';
-SHOW GLOBAL VARIABLES LIKE 'max_connections';
 SHOW GLOBAL VARIABLES LIKE 'version';
-SHOW GLOBAL STATUS LIKE 'Innodb_buffer_pool_pages%';
-SHOW GLOBAL VARIABLES LIKE 'innodb_page_size';
 SHOW PROCESSLIST;
+SELECT * FROM performance_schema.events_statements_summary_by_digest LIMIT 1;
+SELECT * FROM performance_schema.table_io_waits_summary_by_table LIMIT 1;
 ```
 
-Esses comandos não exigem um schema de negócio. `SHOW PROCESSLIST` manual pode
-conter SQL de aplicações: não publique sua saída sem remover dados sensíveis.
-
-Para o backend gerenciado por PM2:
-
-```sh
-pm2 logs sentinel-api
-```
-
-Os logs identificam `operation=connection`, `global_status`, `global_variables`,
-`processlist`, `catalog.schemas`, `catalog.tables`, `innodb`, `process.cpu`,
-`process.memory` ou `collector.overview`, com tipo de exceção e resumo técnico.
-Falhas de parsing podem acrescentar `.rows`/`.columns`. O resumo é construído
-a partir de códigos conhecidos, tipos de validação e função/linha; mensagens
-brutas, inputs do Pydantic, SQL, DSN, credenciais e traceback completo não são
-registrados. A mesma falha não é repetida a cada intervalo; mudanças e
-recuperações são registradas. Detalhes técnicos não vão para API/frontend.
-
-- `connection` + `RuntimeError` + `cryptography`: instalar as dependências acima
-  no ambiente efetivamente utilizado pelo PM2 e reiniciar o backend.
-- `connection` + código `1045`/`1698`: autenticação recusada; conferir manualmente
-  usuário, senha e correspondência do host da conta. Não é uma limitação de
-  leitura de métricas. A aplicação não modifica `.env` nem grants.
-- Código `2003`/timeout: servidor inacessível; status `offline`.
-- `catalog.*` + `1142`/`1227`: somente o catálogo fica indisponível.
-- `process.*` + `AccessDenied`: somente o dado do sistema operacional afetado
-  fica indisponível; não é necessário ampliar privilégios SQL.
-
-Depois de corrigida a causa, o sampler tenta novamente no próximo intervalo
-e retorna automaticamente a `online` quando consegue ler métricas básicas.
+Falha de uma consulta é isolada. Catálogo sem visibilidade, digest sem permissão
+ou I/O ausente não derruba overview, gráficos, process list nem outras seções.
+As capabilities `catalog_visibility`, `processlist`, `statement_digest` e
+`table_io_stats` refletem o que foi efetivamente acessível na execução atual.
 
 ## Validação focada
 
-Em `backend`, execute `.venv\Scripts\python.exe -m unittest tests.test_database_monitoring -v`.
-Os testes simulam respostas/erros do driver para cobrir o pipeline real de
-cliente, coletor, sampler e API: catálogo recusado/vazio, processos, perda de
-conexão, invalidação de cache, contadores ausentes e proteção de senhas.
-Eles não conectam a um servidor de produção nem alteram usuários ou privilégios.
+Em `backend`, execute apenas a classe de testes de observabilidade expandida e,
+quando necessário, os testes de endpoint Database. Eles usam mocks do driver e
+não conectam ao MySQL real nem alteram privilégios.

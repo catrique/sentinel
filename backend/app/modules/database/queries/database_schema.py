@@ -5,6 +5,14 @@ from pydantic import BaseModel, Field
 
 DatabaseStatus = Literal['online', 'offline', 'unavailable', 'disabled']
 SectionStatus = Literal['available', 'unavailable', 'disabled']
+SortDirection = Literal['asc', 'desc']
+
+
+class MysqlCapabilities(BaseModel):
+    catalog_visibility: bool = False
+    processlist: bool = False
+    statement_digest: bool = False
+    table_io_stats: bool = False
 
 
 class MysqlServerMetrics(BaseModel):
@@ -59,6 +67,7 @@ class DatabaseOverviewResponse(BaseModel):
     network: MysqlNetworkMetrics
     buffer_pool: MysqlBufferPoolMetrics
     process: MysqlProcessMetrics | None
+    capabilities: MysqlCapabilities = Field(default_factory=MysqlCapabilities)
 
 
 class DatabaseTimeseriesPoint(BaseModel):
@@ -78,14 +87,26 @@ class DatabaseTimeseriesResponse(BaseModel):
 
 class DatabaseSchemaItem(BaseModel):
     schema_name: str = Field(validation_alias='schema', serialization_alias='schema')
-    size_bytes: int | None = Field(default=None, ge=0)
     tables: int = Field(ge=0)
+    data_bytes: int | None = Field(default=None, ge=0)
+    index_bytes: int | None = Field(default=None, ge=0)
+    total_bytes: int | None = Field(default=None, ge=0)
+    data_free_bytes: int | None = Field(default=None, ge=0)
+    relative_percent: float | None = Field(default=None, ge=0, le=100)
+    predominant_engine: str | None = None
+    last_updated_at: datetime | None = None
+    # Kept during the API transition for older clients.
+    size_bytes: int | None = Field(default=None, ge=0, exclude=True)
 
 
 class DatabaseSchemasResponse(BaseModel):
     status: SectionStatus
     message: str
     items: list[DatabaseSchemaItem]
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=25, ge=1, le=100)
+    total: int = Field(default=0, ge=0)
+    total_pages: int = Field(default=0, ge=0)
 
 
 class DatabaseTableItem(BaseModel):
@@ -96,25 +117,112 @@ class DatabaseTableItem(BaseModel):
     data_bytes: int | None = Field(default=None, ge=0)
     index_bytes: int | None = Field(default=None, ge=0)
     total_bytes: int | None = Field(default=None, ge=0)
+    data_free_bytes: int | None = Field(default=None, ge=0)
+    auto_increment: int | None = Field(default=None, ge=0)
+    create_time: datetime | None = None
+    update_time: datetime | None = None
 
 
 class DatabaseTablesResponse(BaseModel):
     status: SectionStatus
     message: str
     items: list[DatabaseTableItem]
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=25, ge=1, le=100)
+    total: int = Field(default=0, ge=0)
+    total_pages: int = Field(default=0, ge=0)
 
 
 class DatabaseProcessItem(BaseModel):
     id: int = Field(ge=0)
     user: str
+    host: str = ''
     database: str | None
     command: str
     running_seconds: int | None = Field(default=None, ge=0)
     state: str | None
     query_preview: str | None
+    category: Literal['executing', 'sleep', 'daemon', 'other'] = 'other'
+
+
+class DatabaseConnectionSummary(BaseModel):
+    total: int = Field(ge=0)
+    executing: int = Field(ge=0)
+    sleep: int = Field(ge=0)
+    daemon: int = Field(ge=0)
+    other: int = Field(ge=0)
+    longest_running_seconds: int | None = Field(default=None, ge=0)
 
 
 class DatabaseProcessesResponse(BaseModel):
     status: SectionStatus
     message: str
     items: list[DatabaseProcessItem]
+    summary: DatabaseConnectionSummary = Field(
+        default_factory=lambda: DatabaseConnectionSummary(
+            total=0, executing=0, sleep=0, daemon=0, other=0
+        )
+    )
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=25, ge=1, le=100)
+    total: int = Field(default=0, ge=0)
+    total_pages: int = Field(default=0, ge=0)
+
+
+class DatabaseQueryTiming(BaseModel):
+    total_ms: float | None = Field(default=None, ge=0)
+    average_ms: float | None = Field(default=None, ge=0)
+    max_ms: float | None = Field(default=None, ge=0)
+
+
+class DatabaseQueryRows(BaseModel):
+    examined: int | None = Field(default=None, ge=0)
+    sent: int | None = Field(default=None, ge=0)
+
+
+class DatabaseQueryDigest(BaseModel):
+    schema_name: str | None = Field(
+        default=None, validation_alias='schema', serialization_alias='schema'
+    )
+    digest: str | None
+    query: str
+    executions: int = Field(ge=0)
+    timing: DatabaseQueryTiming
+    rows: DatabaseQueryRows
+    errors: int | None = Field(default=None, ge=0)
+    warnings: int | None = Field(default=None, ge=0)
+    first_seen: datetime | None = None
+    last_seen: datetime | None = None
+
+
+class DatabaseQueryDigestsResponse(BaseModel):
+    status: SectionStatus
+    message: str
+    items: list[DatabaseQueryDigest]
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=25, ge=1, le=100)
+    total: int = Field(default=0, ge=0)
+    total_pages: int = Field(default=0, ge=0)
+
+
+class DatabaseTableActivityItem(BaseModel):
+    schema_name: str = Field(validation_alias='schema', serialization_alias='schema')
+    table: str
+    operations: int | None = Field(default=None, ge=0)
+    reads: int | None = Field(default=None, ge=0)
+    writes: int | None = Field(default=None, ge=0)
+    fetches: int | None = Field(default=None, ge=0)
+    inserts: int | None = Field(default=None, ge=0)
+    updates: int | None = Field(default=None, ge=0)
+    deletes: int | None = Field(default=None, ge=0)
+    total_wait_ms: float | None = Field(default=None, ge=0)
+
+
+class DatabaseTableActivityResponse(BaseModel):
+    status: SectionStatus
+    message: str
+    items: list[DatabaseTableActivityItem]
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=25, ge=1, le=100)
+    total: int = Field(default=0, ge=0)
+    total_pages: int = Field(default=0, ge=0)

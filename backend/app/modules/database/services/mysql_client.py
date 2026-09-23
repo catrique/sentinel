@@ -63,6 +63,7 @@ class MysqlClient:
         self._user = settings.mysql_user
         self._password = settings.mysql_password.get_secret_value()
         self._connect_timeout = settings.mysql_connect_timeout
+        self._metadata_view = settings.mysql_metadata_view
         self._diagnostics = MysqlDiagnostics()
 
     def collect(self, *, include_catalog: bool) -> MysqlRawSample:
@@ -177,17 +178,21 @@ class MysqlClient:
             return None
 
     def _schemas(self, cursor) -> tuple[dict, ...] | None:
+        source, columns = self._catalog_source()
         rows = self._fetch_rows(
             cursor,
-            """
-            SELECT TABLE_SCHEMA AS `schema`,
+            f"""
+            SELECT {columns['schema']} AS `schema`,
                    COUNT(*) AS tables,
-                   CASE WHEN COUNT(DATA_LENGTH + INDEX_LENGTH) = COUNT(*)
-                        THEN SUM(DATA_LENGTH + INDEX_LENGTH) END AS size_bytes
-            FROM information_schema.TABLES
-            WHERE TABLE_SCHEMA NOT IN (%s, %s, %s, %s)
-            GROUP BY TABLE_SCHEMA
-            ORDER BY size_bytes DESC
+                   SUM({columns['data']}) AS data_bytes,
+                   SUM({columns['index']}) AS index_bytes,
+                   SUM({columns['data']} + {columns['index']}) AS total_bytes,
+                   SUM({columns['free']}) AS data_free_bytes,
+                   MAX({columns['update_time']}) AS last_updated_at
+            FROM {source}
+            WHERE {columns['schema']} NOT IN (%s, %s, %s, %s)
+            GROUP BY {columns['schema']}
+            ORDER BY total_bytes DESC
             """,
             INTERNAL_SCHEMAS,
             operation='catalog.schemas',
@@ -195,22 +200,49 @@ class MysqlClient:
         return self.filter_internal_schemas(rows) if rows is not None else None
 
     def _tables(self, cursor) -> tuple[dict, ...] | None:
+        source, columns = self._catalog_source()
         rows = self._fetch_rows(
             cursor,
-            """
-            SELECT TABLE_SCHEMA AS `schema`, TABLE_NAME AS `table`, ENGINE AS engine,
-                   TABLE_ROWS AS rows_estimate,
-                   DATA_LENGTH AS data_bytes,
-                   INDEX_LENGTH AS index_bytes,
-                   DATA_LENGTH + INDEX_LENGTH AS total_bytes
-            FROM information_schema.TABLES
-            WHERE TABLE_SCHEMA NOT IN (%s, %s, %s, %s)
+            f"""
+            SELECT {columns['schema']} AS `schema`, {columns['table']} AS `table`,
+                   {columns['engine']} AS engine, {columns['rows']} AS rows_estimate,
+                   {columns['data']} AS data_bytes, {columns['index']} AS index_bytes,
+                   {columns['data']} + {columns['index']} AS total_bytes,
+                   {columns['free']} AS data_free_bytes,
+                   {columns['auto_increment']} AS auto_increment,
+                   {columns['create_time']} AS create_time,
+                   {columns['update_time']} AS update_time
+            FROM {source}
+            WHERE {columns['schema']} NOT IN (%s, %s, %s, %s)
             ORDER BY total_bytes DESC
             """,
             INTERNAL_SCHEMAS,
             operation='catalog.tables',
         )
         return tuple(self._normalize_table(row) for row in rows) if rows is not None else None
+
+    def _catalog_source(self) -> tuple[str, dict[str, str]]:
+        if self._metadata_view:
+            schema_name, view_name = self._metadata_view.split('.', 1)
+            return (
+                f'`{schema_name}`.`{view_name}`',
+                {
+                    'schema': '`schema_name`', 'table': '`table_name`',
+                    'engine': '`engine`', 'rows': '`rows_estimate`',
+                    'data': '`data_bytes`', 'index': '`index_bytes`',
+                    'free': '`data_free_bytes`', 'auto_increment': 'NULL',
+                    'create_time': 'NULL', 'update_time': 'NULL',
+                },
+            )
+        return (
+            'information_schema.TABLES',
+            {
+                'schema': 'TABLE_SCHEMA', 'table': 'TABLE_NAME', 'engine': 'ENGINE',
+                'rows': 'TABLE_ROWS', 'data': 'DATA_LENGTH', 'index': 'INDEX_LENGTH',
+                'free': 'DATA_FREE', 'auto_increment': 'AUTO_INCREMENT',
+                'create_time': 'CREATE_TIME', 'update_time': 'UPDATE_TIME',
+            },
+        )
 
     def _processes(self, cursor) -> tuple[tuple[dict, ...] | None, str]:
         rows = self._fetch_rows(cursor, 'SHOW FULL PROCESSLIST', operation='processlist')
@@ -220,23 +252,36 @@ class MysqlClient:
         for row in rows:
             command = optional_text(row.get('command')) or ''
             query = optional_text(row.get('info'))
-            if command.casefold() == 'sleep' or (
-                isinstance(query, str)
-                and query.strip().upper().startswith('SHOW FULL PROCESSLIST')
-            ):
+            if isinstance(query, str) and query.strip().upper().startswith('SHOW FULL PROCESSLIST'):
                 continue
+            category = self.classify_process(command, query)
             items.append(
                 {
                     'id': self._integer(row.get('id')),
                     'user': optional_text(row.get('user')) or '',
+                    'host': optional_text(row.get('host')) or '',
                     'database': self._optional_text(row.get('db')),
                     'command': command,
                     'running_seconds': self._optional_integer(row.get('time')),
                     'state': self._optional_text(row.get('state')),
                     'query_preview': self.sanitize_query(query),
+                    'category': category,
                 }
             )
-        return tuple(items), 'Queries em execução acessíveis.'
+        return tuple(items), 'Conexões abertas acessíveis ao usuário de monitoramento.'
+
+    @staticmethod
+    def classify_process(command: str, query: Any) -> str:
+        normalized = command.casefold().strip()
+        if normalized == 'sleep':
+            return 'sleep'
+        if normalized == 'daemon':
+            return 'daemon'
+        if normalized in {'query', 'execute'} or (
+            isinstance(query, str) and bool(query.strip())
+        ):
+            return 'executing'
+        return 'other'
 
     @staticmethod
     def sanitize_query(value: Any, max_length: int = 240) -> str | None:
@@ -264,10 +309,19 @@ class MysqlClient:
 
     @staticmethod
     def _normalize_schema(row: dict) -> dict:
+        total_bytes = MysqlClient._optional_integer(
+            row.get('total_bytes', row.get('size_bytes'))
+        )
         return {
             'schema': str(row.get('schema') or ''),
             'tables': MysqlClient._integer(row.get('tables')),
-            'size_bytes': MysqlClient._optional_integer(row.get('size_bytes')),
+            'data_bytes': MysqlClient._optional_integer(row.get('data_bytes')),
+            'index_bytes': MysqlClient._optional_integer(row.get('index_bytes')),
+            'total_bytes': total_bytes,
+            'size_bytes': total_bytes,
+            'data_free_bytes': MysqlClient._optional_integer(row.get('data_free_bytes')),
+            'predominant_engine': MysqlClient._optional_text(row.get('predominant_engine')),
+            'last_updated_at': row.get('last_updated_at'),
         }
 
     @staticmethod
@@ -280,6 +334,282 @@ class MysqlClient:
             'data_bytes': MysqlClient._optional_integer(row.get('data_bytes')),
             'index_bytes': MysqlClient._optional_integer(row.get('index_bytes')),
             'total_bytes': MysqlClient._optional_integer(row.get('total_bytes')),
+            'data_free_bytes': MysqlClient._optional_integer(row.get('data_free_bytes')),
+            'auto_increment': MysqlClient._optional_integer(row.get('auto_increment')),
+            'create_time': row.get('create_time'),
+            'update_time': row.get('update_time'),
+        }
+
+    def collect_query_digests(
+        self,
+        *,
+        search: str | None,
+        schema: str | None,
+        sort: str,
+        direction: str,
+        page: int,
+        page_size: int,
+        errors_only: bool,
+    ) -> tuple[tuple[dict, ...], int] | None:
+        table = 'performance_schema.events_statements_summary_by_digest'
+        connection = self._insights_connection()
+        try:
+            with connection:
+                with connection.cursor() as cursor:
+                    columns = self._available_columns(cursor, table, 'digests.capability')
+                    if not {'digest_text', 'count_star'}.issubset(columns):
+                        return None
+                    clauses = ['DIGEST_TEXT IS NOT NULL']
+                    parameters: list[Any] = []
+                    if 'schema_name' in columns:
+                        clauses.append('SCHEMA_NAME NOT IN (%s, %s, %s, %s)')
+                        parameters.extend(INTERNAL_SCHEMAS)
+                        if schema:
+                            clauses.append('SCHEMA_NAME = %s')
+                            parameters.append(schema)
+                    if search:
+                        clauses.append('DIGEST_TEXT LIKE %s')
+                        parameters.append(f'%{search}%')
+                    if errors_only:
+                        if 'sum_errors' not in columns:
+                            return ((), 0)
+                        clauses.append('SUM_ERRORS > 0')
+                    where = ' AND '.join(clauses)
+                    count_rows = self._fetch_rows(
+                        cursor,
+                        f'SELECT COUNT(*) AS total FROM {table} WHERE {where}',
+                        tuple(parameters),
+                        operation='digests.count',
+                    )
+                    if count_rows is None:
+                        return None
+                    total = self._integer(count_rows[0].get('total')) if count_rows else 0
+                    selected = {
+                        'schema': 'SCHEMA_NAME', 'digest': 'DIGEST',
+                        'query_text': 'DIGEST_TEXT', 'executions': 'COUNT_STAR',
+                        'total_timer_ps': 'SUM_TIMER_WAIT',
+                        'average_timer_ps': 'AVG_TIMER_WAIT',
+                        'max_timer_ps': 'MAX_TIMER_WAIT',
+                        'rows_examined': 'SUM_ROWS_EXAMINED',
+                        'rows_sent': 'SUM_ROWS_SENT', 'errors': 'SUM_ERRORS',
+                        'warnings': 'SUM_WARNINGS', 'first_seen': 'FIRST_SEEN',
+                        'last_seen': 'LAST_SEEN',
+                    }
+                    projections = [
+                        f'{column} AS `{alias}`'
+                        if column.casefold() in columns else f'NULL AS `{alias}`'
+                        for alias, column in selected.items()
+                    ]
+                    sort_columns = {
+                        'executions': 'COUNT_STAR', 'total_ms': 'SUM_TIMER_WAIT',
+                        'average_ms': 'AVG_TIMER_WAIT', 'max_ms': 'MAX_TIMER_WAIT',
+                        'rows_examined': 'SUM_ROWS_EXAMINED',
+                        'rows_sent': 'SUM_ROWS_SENT', 'errors': 'SUM_ERRORS',
+                        'last_seen': 'LAST_SEEN',
+                    }
+                    order_column = sort_columns.get(sort, 'SUM_TIMER_WAIT')
+                    if (
+                        sort == 'average_ms'
+                        and 'avg_timer_wait' not in columns
+                        and {'sum_timer_wait', 'count_star'}.issubset(columns)
+                    ):
+                        order_column = 'SUM_TIMER_WAIT / NULLIF(COUNT_STAR, 0)'
+                    elif order_column.casefold() not in columns:
+                        order_column = 'COUNT_STAR'
+                    order = 'ASC' if direction == 'asc' else 'DESC'
+                    data_parameters = (*parameters, page_size, (page - 1) * page_size)
+                    rows = self._fetch_rows(
+                        cursor,
+                        f"SELECT {', '.join(projections)} FROM {table} "
+                        f'WHERE {where} ORDER BY {order_column} {order} LIMIT %s OFFSET %s',
+                        data_parameters,
+                        operation='digests.rows',
+                    )
+                    if rows is None:
+                        return None
+                    return tuple(self._normalize_digest(row) for row in rows), total
+        except MysqlClientError:
+            return None
+        except Exception as error:
+            self._diagnostics.failed('digests', error)
+            self._raise_if_disconnected(error)
+            return None
+
+    def collect_table_activity(
+        self,
+        *,
+        search: str | None,
+        schema: str | None,
+        sort: str,
+        direction: str,
+        page: int,
+        page_size: int,
+    ) -> tuple[tuple[dict, ...], int] | None:
+        table = 'performance_schema.table_io_waits_summary_by_table'
+        connection = self._insights_connection()
+        try:
+            with connection:
+                with connection.cursor() as cursor:
+                    columns = self._available_columns(cursor, table, 'table_io.capability')
+                    if not {'object_schema', 'object_name'}.issubset(columns):
+                        return None
+                    clauses = ['OBJECT_SCHEMA NOT IN (%s, %s, %s, %s)']
+                    parameters: list[Any] = list(INTERNAL_SCHEMAS)
+                    if schema:
+                        clauses.append('OBJECT_SCHEMA = %s')
+                        parameters.append(schema)
+                    if search:
+                        clauses.append('OBJECT_NAME LIKE %s')
+                        parameters.append(f'%{search}%')
+                    where = ' AND '.join(clauses)
+                    count_rows = self._fetch_rows(
+                        cursor,
+                        f'SELECT COUNT(*) AS total FROM {table} WHERE {where}',
+                        tuple(parameters),
+                        operation='table_io.count',
+                    )
+                    if count_rows is None:
+                        return None
+                    total = self._integer(count_rows[0].get('total')) if count_rows else 0
+                    selected = {
+                        'schema': 'OBJECT_SCHEMA', 'table': 'OBJECT_NAME',
+                        'operations': 'COUNT_STAR', 'total_timer_ps': 'SUM_TIMER_WAIT',
+                        'reads': 'COUNT_READ', 'writes': 'COUNT_WRITE',
+                        'fetches': 'COUNT_FETCH', 'inserts': 'COUNT_INSERT',
+                        'updates': 'COUNT_UPDATE', 'deletes': 'COUNT_DELETE',
+                    }
+                    projections = [
+                        f'{column} AS `{alias}`'
+                        if column.casefold() in columns else f'NULL AS `{alias}`'
+                        for alias, column in selected.items()
+                    ]
+                    sort_columns = {
+                        'schema': 'OBJECT_SCHEMA', 'table': 'OBJECT_NAME',
+                        'operations': 'COUNT_STAR', 'reads': 'COUNT_READ',
+                        'writes': 'COUNT_WRITE', 'inserts': 'COUNT_INSERT',
+                        'updates': 'COUNT_UPDATE', 'deletes': 'COUNT_DELETE',
+                        'total_wait_ms': 'SUM_TIMER_WAIT',
+                    }
+                    order_column = sort_columns.get(sort, 'COUNT_STAR')
+                    if sort == 'reads' and 'count_read' not in columns and 'count_fetch' in columns:
+                        order_column = 'COUNT_FETCH'
+                    elif (
+                        sort == 'writes'
+                        and 'count_write' not in columns
+                        and {'count_insert', 'count_update', 'count_delete'}.issubset(columns)
+                    ):
+                        order_column = 'COUNT_INSERT + COUNT_UPDATE + COUNT_DELETE'
+                    elif order_column.casefold() not in columns:
+                        order_column = 'OBJECT_SCHEMA'
+                    order = 'ASC' if direction == 'asc' else 'DESC'
+                    rows = self._fetch_rows(
+                        cursor,
+                        f"SELECT {', '.join(projections)} FROM {table} "
+                        f'WHERE {where} ORDER BY {order_column} {order} LIMIT %s OFFSET %s',
+                        (*parameters, page_size, (page - 1) * page_size),
+                        operation='table_io.rows',
+                    )
+                    if rows is None:
+                        return None
+                    return tuple(self._normalize_table_activity(row) for row in rows), total
+        except MysqlClientError:
+            return None
+        except Exception as error:
+            self._diagnostics.failed('table_io', error)
+            self._raise_if_disconnected(error)
+            return None
+
+    def _insights_connection(self):
+        try:
+            return pymysql.connect(
+                host=self._host,
+                port=self._port,
+                user=self._user,
+                password=self._password,
+                connect_timeout=self._connect_timeout,
+                read_timeout=self._connect_timeout,
+                write_timeout=self._connect_timeout,
+                autocommit=True,
+                charset='utf8mb4',
+                cursorclass=DictCursor,
+            )
+        except Exception as error:
+            self._diagnostics.failed('insights.connection', error)
+            return None
+
+    def _available_columns(self, cursor, table: str, operation: str) -> set[str]:
+        try:
+            cursor.execute(f'SELECT * FROM {table} LIMIT 0', ())
+            columns = {
+                str(column[0]).casefold()
+                for column in (cursor.description or ())
+                if column and column[0]
+            }
+            self._diagnostics.succeeded(operation)
+            return columns
+        except Exception as error:
+            self._diagnostics.failed(operation, error)
+            self._raise_if_disconnected(error)
+            return set()
+
+    @staticmethod
+    def performance_schema_timer_to_ms(value: Any) -> float | None:
+        timer = optional_integer(value)
+        if timer is None:
+            return None
+        return round(timer / 1_000_000_000, 3)
+
+    @classmethod
+    def _normalize_digest(cls, row: dict) -> dict:
+        executions = cls._integer(row.get('executions'))
+        total_ps = cls._optional_integer(row.get('total_timer_ps'))
+        average_ps = cls._optional_integer(row.get('average_timer_ps'))
+        if average_ps is None and total_ps is not None and executions:
+            average_ps = total_ps // executions
+        return {
+            'schema': cls._optional_text(row.get('schema')),
+            'digest': cls._optional_text(row.get('digest')),
+            'query': cls.sanitize_query(row.get('query_text'), max_length=500)
+            or '[query normalizada indisponível]',
+            'executions': executions,
+            'timing': {
+                'total_ms': cls.performance_schema_timer_to_ms(total_ps),
+                'average_ms': cls.performance_schema_timer_to_ms(average_ps),
+                'max_ms': cls.performance_schema_timer_to_ms(row.get('max_timer_ps')),
+            },
+            'rows': {
+                'examined': cls._optional_integer(row.get('rows_examined')),
+                'sent': cls._optional_integer(row.get('rows_sent')),
+            },
+            'errors': cls._optional_integer(row.get('errors')),
+            'warnings': cls._optional_integer(row.get('warnings')),
+            'first_seen': row.get('first_seen'),
+            'last_seen': row.get('last_seen'),
+        }
+
+    @classmethod
+    def _normalize_table_activity(cls, row: dict) -> dict:
+        inserts = cls._optional_integer(row.get('inserts'))
+        updates = cls._optional_integer(row.get('updates'))
+        deletes = cls._optional_integer(row.get('deletes'))
+        writes = cls._optional_integer(row.get('writes'))
+        if writes is None and None not in (inserts, updates, deletes):
+            writes = (inserts or 0) + (updates or 0) + (deletes or 0)
+        reads = cls._optional_integer(row.get('reads'))
+        fetches = cls._optional_integer(row.get('fetches'))
+        if reads is None:
+            reads = fetches
+        return {
+            'schema': str(row.get('schema') or ''),
+            'table': str(row.get('table') or ''),
+            'operations': cls._optional_integer(row.get('operations')),
+            'reads': reads,
+            'writes': writes,
+            'fetches': fetches,
+            'inserts': inserts,
+            'updates': updates,
+            'deletes': deletes,
+            'total_wait_ms': cls.performance_schema_timer_to_ms(row.get('total_timer_ps')),
         }
 
     @staticmethod

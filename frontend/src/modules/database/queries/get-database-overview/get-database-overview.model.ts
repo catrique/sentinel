@@ -37,4 +37,10 @@ export interface DatabaseOverview {
     cpu_percent: number | null;
     memory_bytes: number | null;
   } | null;
+  capabilities: {
+    catalog_visibility: boolean;
+    processlist: boolean;
+    statement_digest: boolean;
+    table_io_stats: boolean;
+  };
 }
