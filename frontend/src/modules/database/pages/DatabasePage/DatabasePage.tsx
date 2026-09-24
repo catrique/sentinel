@@ -77,12 +77,12 @@ export function DatabasePage() {
   const queryPoints = (timeseries?.items ?? []).flatMap((point) => point.queries_per_second === null ? [] : [{ label: chartTime.format(new Date(point.timestamp)), value: point.queries_per_second }]);
   const connectionPoints = (timeseries?.items ?? []).flatMap((point) => point.connections === null ? [] : [{ label: chartTime.format(new Date(point.timestamp)), value: point.connections }]);
   const schemaNames = schemas.data?.items.map((item) => item.schema) ?? [];
-  const resourceError = overviewResource.error ?? timeseriesResource.error ?? schemas.error ?? tables.error ?? connections.error ?? digests.error ?? tableActivity.error;
+  const liveResourceError = overviewResource.error ?? timeseriesResource.error;
   const schemaSort = schemaParameters.sort ?? 'total_bytes';
   const schemaDirection = schemaParameters.direction ?? 'desc';
 
   return <PageContainer title='Banco de dados' description='Capacidade, desempenho e atividade da camada de dados.'>
-    {resourceError && <p className={styles.error}>{resourceError}</p>}
+    {liveResourceError && <p className={styles.error}>{liveResourceError}</p>}
     <div className={styles.instance}>
       <span className={styles.icon}><Database size={21} aria-hidden='true' /></span>
       <div><h2>MySQL</h2><p>{instanceDescription}</p></div>
@@ -114,7 +114,7 @@ export function DatabasePage() {
 
       <Panel title='Bancos' description={schemas.data?.message ?? 'Aguardando catálogo'}>
         <div className={explorerStyles.filters}><label className={explorerStyles.field}>Busca por banco<input value={schemaParameters.search ?? ''} onChange={(event) => setSchemaParameters({ ...schemaParameters, search: event.target.value, page: 1 })} /></label>{schemas.updating && <span className={explorerStyles.updating}>Atualizando…</span>}</div>
-        {schemas.data?.status === 'available' && schemas.data.items.length ? <><DatabaseSchemaTable schemas={schemas.data.items} sort={schemaSort} direction={schemaDirection} onSort={(field) => setSchemaParameters({ ...schemaParameters, sort: field, direction: schemaSort === field && schemaDirection === 'desc' ? 'asc' : 'desc', page: 1 })} onSelect={(schema) => { setSelectedSchema(schema); setSelectedTable(null); setTableParameters({ ...tableParameters, schema: schema.schema, page: 1 }); }} /><DatabasePagination page={schemas.data.page} pageSize={schemas.data.page_size} total={schemas.data.total} totalPages={schemas.data.total_pages} onPage={(page) => setSchemaParameters({ ...schemaParameters, page })} onPageSize={(pageSize) => setSchemaParameters({ ...schemaParameters, page: 1, pageSize })} /></> : <p className={explorerStyles.compactEmpty}>{schemas.data?.message ?? 'Aguardando primeira coleta do catálogo.'}</p>}
+        {schemas.data?.status === 'available' && schemas.data.items.length ? <><DatabaseSchemaTable schemas={schemas.data.items} sort={schemaSort} direction={schemaDirection} onSort={(field) => setSchemaParameters({ ...schemaParameters, sort: field, direction: schemaSort === field && schemaDirection === 'desc' ? 'asc' : 'desc', page: 1 })} onSelect={(schema) => { setSelectedSchema(schema); setSelectedTable(null); setTableParameters({ ...tableParameters, schema: schema.schema, page: 1 }); }} /><DatabasePagination page={schemas.data.page} pageSize={schemas.data.page_size} total={schemas.data.total} totalPages={schemas.data.total_pages} onPage={(page) => setSchemaParameters({ ...schemaParameters, page })} onPageSize={(pageSize) => setSchemaParameters({ ...schemaParameters, page: 1, pageSize })} /></> : <p className={explorerStyles.compactEmpty}>{schemas.error ?? schemas.data?.message ?? 'Aguardando primeira coleta do catálogo.'}</p>}
       </Panel>
 
       <Panel title={selectedSchema ? `Tabelas do banco ${selectedSchema.schema}` : 'Tabelas'} description={tables.data?.message ?? 'Aguardando catálogo'}>
@@ -122,25 +122,25 @@ export function DatabasePage() {
           ['Banco', selectedSchema.schema], ['Tabelas', formatNumber(selectedSchema.tables)], ['Dados', formatBytes(selectedSchema.data_bytes)],
           ['Índices', formatBytes(selectedSchema.index_bytes)], ['Total', formatBytes(selectedSchema.total_bytes)], ['Livre', formatBytes(selectedSchema.data_free_bytes)],
         ].map(([label, value]) => <div className={explorerStyles.card} key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>}
-        {tables.data?.status === 'available' ? <DatabaseTablesExplorer data={tables.data} updating={tables.updating} parameters={tableParameters} schemas={schemaNames} onChange={(parameters) => { setTableParameters(parameters); if (parameters.schema !== selectedSchema?.schema) setSelectedSchema(null); }} onSelect={(schema, table) => setSelectedTable({ schema, table })} /> : <p className={explorerStyles.compactEmpty}>{tables.data?.message ?? 'Aguardando primeira coleta do catálogo.'}</p>}
+        {tables.data?.status === 'available' ? <DatabaseTablesExplorer data={tables.data} updating={tables.updating} parameters={tableParameters} schemas={schemaNames} onChange={(parameters) => { setTableParameters(parameters); if (parameters.schema !== selectedSchema?.schema) setSelectedSchema(null); }} onSelect={(schema, table) => setSelectedTable({ schema, table })} /> : <p className={explorerStyles.compactEmpty}>{tables.error ?? tables.data?.message ?? 'Aguardando primeira coleta do catálogo.'}</p>}
         {selectedTable && <DatabaseTableDetails schema={selectedTable.schema} table={selectedTable.table} onClose={() => setSelectedTable(null)} onQueryDetails={setSelectedDigest} />}
       </Panel>
 
       <Panel title='Atividade por tabela' description={tableActivity.data?.message ?? 'Consultando Performance Schema'}>
-        {tableActivity.data?.status === 'available' ? <DatabaseTableActivity data={tableActivity.data} updating={tableActivity.updating} parameters={activityParameters} schemas={schemaNames} onChange={setActivityParameters} /> : <p className={explorerStyles.compactEmpty}>{tableActivity.data?.message ?? 'Aguardando consulta.'}</p>}
+        {tableActivity.data?.status === 'available' ? <DatabaseTableActivity data={tableActivity.data} updating={tableActivity.updating} parameters={activityParameters} schemas={schemaNames} onChange={setActivityParameters} /> : <p className={explorerStyles.compactEmpty}>{tableActivity.error ?? tableActivity.data?.message ?? 'Aguardando consulta.'}</p>}
       </Panel>
 
       <Panel title='Conexões abertas' description={connections.data?.message ?? 'Aguardando process list'}>
-        {connections.data?.status === 'available' ? <DatabaseConnectionsExplorer data={connections.data} updating={connections.updating} parameters={connectionParameters} onChange={setConnectionParameters} /> : <p className={explorerStyles.compactEmpty}>{connections.data?.message ?? 'Aguardando primeira coleta.'}</p>}
+        {connections.data?.status === 'available' ? <DatabaseConnectionsExplorer data={connections.data} updating={connections.updating} parameters={connectionParameters} onChange={setConnectionParameters} /> : <p className={explorerStyles.compactEmpty}>{connections.error ?? connections.data?.message ?? 'Aguardando primeira coleta.'}</p>}
       </Panel>
 
       <Panel title='Análise de queries' description={digests.data?.message ?? 'Consultando Performance Schema'}>
-        {digests.data?.status === 'available' ? <DatabaseQueryExplorer data={digests.data} updating={digests.updating} parameters={digestParameters} schemas={schemaNames} onChange={setDigestParameters} onDetails={setSelectedDigest} /> : <p className={explorerStyles.compactEmpty}>{digests.data?.message ?? 'Aguardando consulta.'}</p>}
+        {digests.data?.status === 'available' ? <DatabaseQueryExplorer data={digests.data} updating={digests.updating} parameters={digestParameters} schemas={schemaNames} onChange={setDigestParameters} onDetails={setSelectedDigest} /> : <p className={explorerStyles.compactEmpty}>{digests.error ?? digests.data?.message ?? 'Aguardando consulta.'}</p>}
         {selectedDigest && <DatabaseQueryDetails digest={selectedDigest} onClose={() => setSelectedDigest(null)} onTable={(schema, table) => { setSelectedDigest(null); setSelectedTable({ schema, table }); setTableParameters({ ...tableParameters, schema, page: 1 }); }} />}
       </Panel>
 
       <Panel title='Queries em execução' description='Por padrão, somente execução real; Sleep é sempre identificado como conexão ociosa.'>
-        {currentQueries.data?.status === 'available' ? <DatabaseConnectionsExplorer data={currentQueries.data} updating={currentQueries.updating} parameters={currentQueryParameters} onChange={setCurrentQueryParameters} queriesOnly /> : <p className={explorerStyles.compactEmpty}>{currentQueries.data?.message ?? 'Aguardando primeira coleta.'}</p>}
+        {currentQueries.data?.status === 'available' ? <DatabaseConnectionsExplorer data={currentQueries.data} updating={currentQueries.updating} parameters={currentQueryParameters} onChange={setCurrentQueryParameters} queriesOnly /> : <p className={explorerStyles.compactEmpty}>{currentQueries.error ?? currentQueries.data?.message ?? 'Aguardando primeira coleta.'}</p>}
       </Panel>
     </>}
   </PageContainer>;
