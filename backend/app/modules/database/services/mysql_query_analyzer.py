@@ -5,7 +5,7 @@ from collections import OrderedDict
 from typing import Iterable
 
 from sqlglot import exp, parse_one
-from sqlglot.errors import ParseError
+from sqlglot.errors import SqlglotError
 
 from app.modules.database.queries.database_schema import (
     DatabaseIndexMetadata,
@@ -56,7 +56,10 @@ class MysqlQueryAnalyzer:
         self._parse_count += 1
         try:
             root = parse_one(query, dialect='mysql')
-        except (ParseError, ValueError, TypeError, RecursionError):
+        # Performance Schema can truncate DIGEST_TEXT in the middle of a quoted
+        # identifier. SQLGlot reports that as TokenError (a SqlglotError), not
+        # ParseError. One incomplete digest must not make the whole endpoint fail.
+        except (SqlglotError, ValueError, TypeError, RecursionError):
             return DatabaseQueryStructure(
                 status='unavailable',
                 message='Análise estrutural indisponível para este comando.',

@@ -64,6 +64,14 @@ class MysqlQueryAnalyzerTests(unittest.TestCase):
         self.assertEqual(structure.status, 'unavailable')
         self.assertEqual(structure.tables, [])
 
+    def test_truncated_quoted_identifier_degrades_gracefully(self) -> None:
+        structure = self.analyzer.analyze(
+            'ALTER TABLE events ADD CONSTRAINT '
+            '`fk_protocol_routing_events_target_unit_i'
+        )
+        self.assertEqual(structure.status, 'unavailable')
+        self.assertEqual(structure.tables, [])
+
     def test_output_never_exposes_literal(self) -> None:
         structure = self.analyzer.analyze(
             "SELECT id FROM users WHERE cpf = '12345678900' AND age = 42"

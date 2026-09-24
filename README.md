@@ -110,11 +110,24 @@ sudo tail -n 1 /var/log/nginx/sentinel-access.log
 Conceda ao usuário real do processo Sentinel somente leitura no arquivo, por exemplo com uma ACL específica (substitua `sentinel`):
 
 ```bash
+pm2 pid sentinel-api
+ps -o user= -p "$(pm2 pid sentinel-api)"
 sudo setfacl -m u:sentinel:r-- /var/log/nginx/sentinel-access.log
 sudo -u sentinel test -r /var/log/nginx/sentinel-access.log
 ```
 
-A rotação do log deve reaplicar a mesma ACL ao novo arquivo segundo a política do servidor. O Sentinel não escreve nesse log, não altera Nginx, permissões ou sudoers e não executa reload.
+Use exatamente o usuário mostrado pelo segundo comando. Se o arquivo estiver legível, mas o teste ainda falhar, confira também a permissão de travessia dos diretórios com `namei -l /var/log/nginx/sentinel-access.log`.
+
+A rotação do log cria um arquivo novo e, portanto, deve reaplicar a ACL. Adicione ao bloco do Nginx em `/etc/logrotate.d/nginx`, adaptando o usuário, sem criar um segundo bloco para o mesmo arquivo:
+
+```text
+postrotate
+    /usr/bin/setfacl -m u:sentinel:r-- /var/log/nginx/sentinel-access.log 2>/dev/null || true
+    [ ! -s /run/nginx.pid ] || kill -USR1 `cat /run/nginx.pid`
+endscript
+```
+
+Preserve as demais diretivas e o `postrotate` já existente da distribuição; incorpore somente o `setfacl` a ele. O Sentinel não escreve nesse log, não altera Nginx, permissões ou sudoers e não executa reload.
 
 Em produção, configure `SENTINEL_ALLOWED_HOSTS` com o hostname/IP usado para acessar o Sentinel (sem esquema ou porta) e mantenha `127.0.0.1`/`localhost` se usados pelo health check local. Configure `SENTINEL_ALLOWED_ORIGINS` com origens completas, sem caminho ou barra final. Não há wildcard: CORS permite apenas `GET`, `POST`, `Authorization` e `Content-Type`, além dos headers simples do protocolo. Para desenvolvimento local, autorize explicitamente o IP observado pela API; o proxy atual do Vite conecta por loopback, que não está na allowlist de clientes do exemplo. Não amplie a allowlist de produção para resolver uma configuração local.
 
