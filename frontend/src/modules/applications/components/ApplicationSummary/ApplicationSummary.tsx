@@ -3,13 +3,16 @@ import type { Application } from '../../models/application.model';
 import styles from './ApplicationSummary.module.css';
 
 export function ApplicationSummary({ applications }: { applications: readonly Application[] }) {
-  const apps = applications.filter((app) => !['technical_pattern', 'static_pattern'].includes(app.type || ''));
-  return <div className={styles.summary}>
+  const apps = applications.filter((app) => app.type === 'application');
+  const count = (status: string) => apps.filter((app) => app.runtime_status === status).length;
+  const unverifiable = apps.filter((app) => !['online', 'offline', 'degraded'].includes(app.runtime_status)).length;
+  const httpObserved = apps.filter((app) => (app.http_telemetry_status ?? app.request_telemetry_status) === 'active').length;
+  return <div className={styles.summary} aria-label='Resumo das aplicações identificadas'>
     <strong>{apps.length} aplicações</strong>
-    <StatusBadge tone='success'>{apps.filter((app) => (app.overall_status ?? app.status) === 'online').length} online</StatusBadge>
-    <StatusBadge tone='warning'>{apps.filter((app) => (app.overall_status ?? app.status) === 'degraded').length} degradadas</StatusBadge>
-    <StatusBadge tone='danger'>{apps.filter((app) => (app.overall_status ?? app.status) === 'offline').length} offline</StatusBadge>
-    <StatusBadge tone='neutral'>{apps.filter((app) => app.http_telemetry_status !== 'active' && app.request_telemetry_status !== 'active').length} sem telemetria HTTP</StatusBadge>
-    {applications.length > apps.length && <span className={styles.technical}>{applications.length - apps.length} padrões técnicos</span>}
+    <StatusBadge tone='danger'>{count('offline')} offline</StatusBadge>
+    <StatusBadge tone='warning'>{count('degraded')} degradadas</StatusBadge>
+    <StatusBadge tone='success'>{count('online')} online</StatusBadge>
+    <StatusBadge tone='neutral'>{unverifiable} não verificáveis</StatusBadge>
+    <span className={styles.coverage}>HTTP: {httpObserved}/{apps.length} monitoradas</span>
   </div>;
 }

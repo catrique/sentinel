@@ -52,9 +52,9 @@ export function DashboardPage() {
   const { applications, error: appsError } = useApplications();
   const { overview: mysqlResource } = useDatabasePageData();
   const { data: diagnostics, error: diagnosticsError } = useCollectorDiagnostics();
-  const appItems = remote ? (snapshot?.applications ?? []) : (applications ?? []);
-  const online = appItems.filter((app) => app.status === 'online').length;
-  const offline = appItems.filter((app) => app.status === 'offline' || app.status === 'degraded').length;
+  const appItems = (remote ? (snapshot?.applications ?? []) : (applications ?? [])).filter((app) => app.type === 'application');
+  const online = appItems.filter((app) => app.runtime_status === 'online').length;
+  const offline = appItems.filter((app) => app.runtime_status === 'offline' || app.runtime_status === 'degraded').length;
   const requestTotal = appItems.reduce<number | null>((total, app) => {
     const count = app.requests_today;
     return total === null || count === null || count === undefined ? null : total + count;
@@ -88,11 +88,12 @@ export function DashboardPage() {
             })}</div> : <EmptyState title='Histórico ainda não disponível' description='Os agregados aparecem após as primeiras coletas.' />}
           </Panel>
           <Panel title='Aplicações mais utilizadas' description='Ranking dos últimos 30 dias, sem health checks e tráfego interno'>
-            {history?.application_ranking.length ? <div className={styles.ranking}>{history.application_ranking.slice(0, 5).map((app) => <div key={app.application_id}><span>{app.display_name}</span><strong>{app.requests.toLocaleString('pt-BR')} req.</strong></div>)}</div> : <EmptyState title='Ranking sem dados' description='Telemetria HTTP agregada ainda não disponível.' />}
+            {history?.application_ranking.length ? <div className={styles.ranking}>{history.application_ranking.slice(0, 5).map((app) => <Link to={`/applications/${app.application_id}`} key={app.application_id}><span>{app.display_name}</span><strong>{app.requests.toLocaleString('pt-BR')} req.</strong></Link>)}</div> : <EmptyState title='Ranking sem dados' description='Telemetria HTTP agregada ainda não disponível.' />}
           </Panel>
           <Panel title='Aplicações menos utilizadas' description='Menores volumes entre aplicações com requisições observadas'>
-            {history?.least_used_applications.length ? <div className={styles.ranking}>{history.least_used_applications.map((app) => <div key={app.application_id}><span>{app.display_name}</span><strong>{app.requests.toLocaleString('pt-BR')} req.</strong></div>)}</div> : <EmptyState title='Ranking sem dados' description='Não há volumes HTTP observados para ordenar.' />}
+            {history?.least_used_applications.length ? <div className={styles.ranking}>{history.least_used_applications.map((app) => <Link to={`/applications/${app.application_id}`} key={app.application_id}><span>{app.display_name}</span><strong>{app.requests.toLocaleString('pt-BR')} req.</strong></Link>)}</div> : <EmptyState title='Ranking sem dados' description='Não há volumes HTTP observados para ordenar.' />}
           </Panel>
+          <div className={styles.links}><Link to='/applications'>Investigar aplicações</Link><Link to='/database'>Abrir Top 10 SQL</Link></div>
         </>}
         {mode === 'technical' && <>
         <MetricGrid metrics={[

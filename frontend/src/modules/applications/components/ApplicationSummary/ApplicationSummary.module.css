@@ -1,8 +1,12 @@
 .summary {
   display: flex;
-  gap: 12px;
+  gap: 8px;
   align-items: center;
   flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
 }
 .summary strong {
   font-size: 12px;
@@ -10,4 +14,4 @@
   color: var(--text-secondary);
   margin-right: 4px;
 }
-.technical { color: var(--text-muted); font-size: 10px; }
+.coverage { margin-left: auto; color: var(--text-muted); font-size: 10px; }

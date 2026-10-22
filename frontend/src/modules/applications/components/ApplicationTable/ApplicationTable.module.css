@@ -7,6 +7,7 @@
   background: color-mix(in srgb, var(--accent) 8%, var(--surface));
   outline: none;
 }
+.clickableRow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .applicationCell { display: flex; align-items: flex-start; gap: 10px; min-width: 210px; }
 .applicationCell > svg { margin-top: 2px; flex: 0 0 auto; color: var(--accent); }
 .identity { display: block; min-width: 0; white-space: normal; }
@@ -21,4 +22,7 @@
 .noDetails { display: inline-flex; gap: 5px; align-items: center; color: var(--text-muted); font-size: 10px; }
 .statusCell { display: grid; justify-items: start; gap: 4px; }
 .statusCell small { color: var(--text-muted); font-size: 9px; }
+.statusCell .coverageMissing { color: var(--warning); }
+.statusCell .coverageOk { color: var(--text-muted); }
+.subValue { display: block; margin-top: 3px; color: var(--text-muted); font-size: 9px; white-space: nowrap; }
 .warning { color: var(--warning); }

@@ -28,9 +28,16 @@ export class ApplicationsMonitoringService {
     string,
     Observable<ApplicationsPollingEvent<ApplicationDetail>>
   >();
+  private readonly diagnostics$ = this.poll(() =>
+    queriesHandler.http.get<ApplicationDiscoveryDiagnostics>('/applications/discovery'), 60_000,
+  );
 
   watchList(): Observable<ApplicationsPollingEvent<ApplicationsResponse>> {
     return this.list$;
+  }
+
+  watchDiscoveryDiagnostics(): Observable<ApplicationsPollingEvent<ApplicationDiscoveryDiagnostics>> {
+    return this.diagnostics$;
   }
 
   watchApplication(
@@ -47,8 +54,9 @@ export class ApplicationsMonitoringService {
 
   private poll<T>(
     request: () => Observable<T>,
+    interval = POLLING_INTERVAL_MS,
   ): Observable<ApplicationsPollingEvent<T>> {
-    return timer(0, POLLING_INTERVAL_MS).pipe(
+    return timer(0, interval).pipe(
       exhaustMap(() =>
         request().pipe(
           map((data): ApplicationsPollingEvent<T> => ({ kind: 'success', data })),
@@ -60,6 +68,19 @@ export class ApplicationsMonitoringService {
       shareReplay({ bufferSize: 1, refCount: true }),
     );
   }
+}
+
+export interface ApplicationDiscoveryDiagnostics {
+  status: string;
+  count: number;
+  items: Array<{
+    type: string;
+    raw_name: string;
+    domain: string;
+    target: string | null;
+    source: string;
+    match_mode: string;
+  }>;
 }
 
 export const applicationsMonitoringService =

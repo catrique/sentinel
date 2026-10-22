@@ -8,4 +8,13 @@
 .error, .notice { margin: 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: 7px; color: var(--text-secondary); font-size: 12px; }
 .error { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
 .notice { margin-bottom: 10px; }
+.diagnostics { margin-top: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.diagnostics summary { display: flex; justify-content: space-between; gap: 12px; padding: 11px 13px; color: var(--text-secondary); cursor: pointer; font-size: 11px; }
+.diagnostics summary span { color: var(--text-muted); }
+.diagnosticHint { margin: 0; padding: 0 13px 12px; color: var(--text-muted); font-size: 10px; }
+.diagnosticList { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 7px; margin: 0; padding: 0 12px 12px; list-style: none; }
+.diagnosticList li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 8px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; min-width: 0; }
+.diagnosticList li > span { color: var(--warning); font-size: 10px; }
+.diagnosticList code { overflow: hidden; color: var(--text-secondary); text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+.diagnosticList small { grid-column: 1 / -1; color: var(--text-muted); font-size: 9px; }
 @media(max-width:700px) { .toolbar { align-items: stretch; } .search, .control { flex: 1 1 100%; justify-content: space-between; } .control select { max-width: none; } }
