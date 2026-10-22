@@ -26,7 +26,7 @@ jobs:
 
       - name: Publicar backend
         run: |
-          find /opt/governo-digital/sentinel-api -mindepth 1 -maxdepth 1 ! -name 'apps.yml' ! -name '.env' ! -name '.venv' -exec rm -rf {} +
+          find /opt/governo-digital/sentinel-api -mindepth 1 -maxdepth 1 ! -name 'apps.yml' ! -name '.env' ! -name '.venv' ! -name 'sentinel-state.sqlite3*' -exec rm -rf {} +
           cp -a ./backend/. /opt/governo-digital/sentinel-api/
 
       - name: Instalar dependências

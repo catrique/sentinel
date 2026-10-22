@@ -3,6 +3,7 @@
 log_format sentinel_json escape=json
     '{"timestamp":"$time_iso8601",'
     '"remote_addr":"$remote_addr",'
+    '"host":"$host",'
     '"method":"$request_method",'
     '"uri":"$uri",'
     '"status":$status,'
