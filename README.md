@@ -25,6 +25,10 @@ Inicie a API:
 (cd backend && .venv/bin/python -m app)
 ```
 
+SQLite guarda dados fora do código em `~/.local/share/sentinel/state.sqlite3` por padrão. Defina `SENTINEL_DATA_DIR` ou `SENTINEL_STATE_DB_PATH` para outro volume. Em servidor Linux, `/var/lib/sentinel` é recomendado; crie o diretório e conceda acesso somente ao usuário do serviço. SQLite usa WAL, migrations e backup consistente diário (`state.backup.sqlite3`); configure `SENTINEL_STATE_BACKUP_PATH` e `SENTINEL_STATE_BACKUP_INTERVAL_SECONDS` se necessário. Retenção padrão: agregados diários por 365 dias e horários por 90 dias. Ajuste com `SENTINEL_STATE_RETENTION_DAYS` e `SENTINEL_STATE_HOURLY_RETENTION_DAYS`.
+
+O banco persiste agregados de host, MySQL, tráfego por aplicação e transições/incidentes de disponibilidade. Não persiste linhas HTTP, URLs, IPs de visitantes, SQL, digests ou acessos recentes. A janela detalhada de HTTP e o ranking SQL vivem somente em memória. Checkpoints guardam caminho técnico, inode e offset para retomar logs sem duplicar contadores.
+
 Compile a interface:
 
 ```sh
@@ -68,9 +72,12 @@ Execute testes e validações antes de publicar:
 (cd frontend && npm ci && npm run typecheck && npm test && npm run build)
 ```
 
+Após primeiro login, Sentinel abre Visão Gerencial. Use Visão Técnica para diagnóstico e investigação. Histórico gerencial do host local vem dos agregados SQLite. Agentes remotos enviam snapshot atual; histórico remoto ainda não é persistido pela Central.
+
 ## Documentação técnica
 
 - [Descoberta e cobertura de aplicações](docs/application-discovery.md)
 - [Telemetria HTTP via Nginx](docs/requests-monitoring.md)
 - [Monitoramento MySQL/MariaDB](docs/mysql-monitoring.md)
+- [Persistência, retenção e privacidade](docs/state-storage.md)
 - [Interface web](frontend/README.md)
