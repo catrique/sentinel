@@ -1,4 +1,4 @@
-"""Merge local process managers and Nginx routes into application identities."""
+"""Merge runtime and Nginx signals without promoting route syntax to apps."""
 
 import hashlib
 import re
@@ -10,13 +10,41 @@ from typing import Any
 from app.modules.applications.entities.application import ApplicationDefinition, RuntimeDefinition
 from app.modules.applications.services.application_registry import ApplicationRegistry
 from app.modules.applications.services.nginx_discovery import NginxDiscovery, NginxRoute
-from app.modules.applications.services.runtime.process_runtime import ProcessRuntime
+from app.modules.applications.services.runtime.process_runtime import ProcessRuntime, RuntimeSnapshot
 from app.modules.requests.services.application_matcher import ApplicationMatch, ApplicationMatcher
+
+_TYPE_ORDER = {'application': 0, 'orphan_route': 1, 'unknown': 2,
+               'static_pattern': 3, 'technical_pattern': 4}
+_PATTERN_CHARS = re.compile(r'[\[\]{}()*+?|^$]')
+_INFRASTRUCTURE = {
+    'auditd', 'cron', 'crond', 'dbus', 'getty', 'network', 'networkd', 'polkit',
+    'rsyslog', 'ssh', 'sshd', 'systemd', 'udev', 'user-runtime-dir',
+}
 
 
 def identity(name: str) -> str:
     value = re.sub(r'[^a-z0-9]+', '-', name.casefold()).strip('-')
     return re.sub(r'-(api|worker|web|frontend|backend|service)$', '', value) or value
+
+
+def _friendly(raw_name: str, *, domain: str = '', path: str = '') -> str:
+    if path and domain:
+        return f'{domain} · {path}'
+    value = raw_name.strip()
+    value = re.sub(r'^(?:auto:|nginx:)', '', value)
+    value = re.sub(r'-(api|worker|web|frontend|backend|service)$', '', value, flags=re.I)
+    value = re.sub(r'[_-]+', ' ', value).strip()
+    return value.title() if value else 'Aplicação sem nome'
+
+
+def _safe_regex(pattern: str) -> re.Pattern[str] | None:
+    """Compile only bounded, non-nested route regexes; Nginx config is untrusted input."""
+    if len(pattern) > 256 or re.search(r'\([^)]*[+*][^)]*\)[+*{]', pattern):
+        return None
+    try:
+        return re.compile(pattern)
+    except re.error:
+        return None
 
 
 class DiscoveredApplicationRegistry(ApplicationRegistry):
@@ -32,7 +60,7 @@ class DiscoveredApplicationRegistry(ApplicationRegistry):
         self._lock = RLock()
         self._cached_at = 0.0
         self._applications: tuple[ApplicationDefinition, ...] = ()
-        self._routes: tuple[tuple[NginxRoute, str], ...] = ()
+        self._routes: tuple[tuple[NginxRoute, str, re.Pattern[str] | None], ...] = ()
         super().__init__(())
 
     def list(self) -> tuple[ApplicationDefinition, ...]:
@@ -53,31 +81,40 @@ class DiscoveredApplicationRegistry(ApplicationRegistry):
             return manual
         if not self._cached_at:
             self._refresh()
-        clean_path = path.split('?', 1)[0]
+        clean_path = path.split('?', 1)[0][:2048]
         host = host.split(':', 1)[0].casefold()
         with self._lock:
             routes = self._routes
             by_id = self._by_id
         matches = [
-            (route, application_id) for route, application_id in routes
+            (route, application_id, pattern) for route, application_id, pattern in routes
             if (route.domain in ('_', host) or not host
                 or (route.domain.startswith('*.') and host.endswith(route.domain[1:])))
-            and (
-                clean_path.startswith(route.path)
-                if route.path.endswith('/')
-                else clean_path == route.path or clean_path.startswith(route.path + '/')
-            )
+            and self._matches_route(route, clean_path, pattern)
         ]
         if not matches:
             return ApplicationMatch(None, 'Não identificado')
-        if not host:
-            longest = max(len(route.path) for route, _ in matches)
-            if len({application_id for route, application_id in matches
-                    if len(route.path) == longest}) > 1:
-                return ApplicationMatch(None, 'Não identificado')
-        route, application_id = max(matches, key=lambda pair: (len(pair[0].path), pair[0].domain != '_'))
+        longest = max(len(route.path) for route, _, _ in matches)
+        strongest = [item for item in matches if len(item[0].path) == longest]
+        if not host and len({application_id for _, application_id, _ in strongest}) > 1:
+            return ApplicationMatch(None, 'Não identificado')
+        route, application_id, _ = max(
+            strongest, key=lambda item: (item[0].domain != '_', item[0].match_mode == 'exact')
+        )
         application = by_id[application_id]
-        return ApplicationMatch(application.id, application.name)
+        return ApplicationMatch(application.id, application.display_name or application.name)
+
+    @staticmethod
+    def _matches_route(route: NginxRoute, path: str, pattern: re.Pattern[str] | None) -> bool:
+        if route.classification == 'static_pattern':
+            return False
+        if route.match_mode in {'regex', 'regex_ci'}:
+            return bool(pattern and pattern.search(path))
+        if route.match_mode == 'exact':
+            return path == route.path
+        return path.startswith(route.path) if route.path.endswith('/') else (
+            path == route.path or path.startswith(route.path + '/')
+        )
 
     def refresh(self) -> None:
         self._refresh(force=True)
@@ -86,95 +123,168 @@ class DiscoveredApplicationRegistry(ApplicationRegistry):
         with self._lock:
             if not force and self._cached_at and monotonic() - self._cached_at < self.cache_seconds:
                 return
-            processes = self.runtime.snapshot().processes
-            routes = self.nginx.snapshot().routes
-            route_names = {
-                identity(name) for route in routes
-                for name in (route.domain.split('.', 1)[0],
-                             route.path.strip('/').split('/')[0]) if name
-            }
-            records: dict[str, ApplicationDefinition] = {
-                item.id: item for item in self.manual.list()
-            }
-            by_identity: dict[str, str] = {}
-            for item in records.values():
-                by_identity[identity(item.name)] = item.id
+            runtime = self.runtime.snapshot()
+            processes = tuple(runtime.processes)
+            nginx_snapshot = self.nginx.snapshot()
+            routes = nginx_snapshot.routes
+
+            records: dict[str, ApplicationDefinition] = {}
+            aliases: dict[str, set[str]] = {}
+            manual_items = self.manual.list()
+            for item in manual_items:
+                records[item.id] = replace(
+                    item, type='application', raw_name=item.name,
+                    display_name=item.name, correlation_confidence=0.85,
+                    correlation_state='runtime_only' if item.runtime else 'partial',
+                )
+                aliases.setdefault(identity(item.name), set()).add(item.id)
+
             for process in processes:
+                canonical = identity(process.name)
+                technical = not canonical or bool(_PATTERN_CHARS.search(process.name))
                 manual_id = next((
-                    item.id for item in self.manual.list()
+                    item.id for item in manual_items
                     if item.runtime and process.name in item.runtime.process_names
                 ), None)
-                canonical = identity(process.name)
-                if process.manager == 'systemd' and manual_id is None and canonical not in route_names:
-                    continue
-                application_id = manual_id or by_identity.get(canonical) or f'auto:{canonical}'
-                previous = records.get(application_id)
-                if previous is None:
+                if process.manager == 'systemd' and manual_id is None:
+                    # Infrastructure units become candidates only through a useful route.
+                    if identity(process.name) in _INFRASTRUCTURE:
+                        continue
+                if not canonical:
+                    canonical = hashlib.sha256(process.name.encode()).hexdigest()[:12]
+                application_id = manual_id or next(iter(aliases.get(canonical, ())), None) or f'auto:{canonical}'
+                current = records.get(application_id)
+                if current is None:
                     records[application_id] = ApplicationDefinition(
                         application_id, process.name,
                         RuntimeDefinition(process.manager, (process.name,)),
                         sources=(process.manager,),
-                    )
-                elif previous.runtime is None:
-                    records[application_id] = replace(
-                        previous,
-                        runtime=RuntimeDefinition(process.manager, (process.name,)),
-                        sources=tuple(dict.fromkeys((*previous.sources, process.manager))),
+                        type='technical_pattern' if technical else 'application',
+                        raw_name=process.name,
+                        display_name=_friendly(process.name),
+                        correlation_confidence=0.55,
+                        correlation_state='runtime_only',
                     )
                 else:
-                    manager = (
-                        previous.runtime.type if previous.runtime.type == process.manager else 'mixed'
+                    old_runtime = current.runtime
+                    names = tuple(dict.fromkeys((*(old_runtime.process_names if old_runtime else ()), process.name)))
+                    manager = process.manager if old_runtime is None else (
+                        old_runtime.type if old_runtime.type == process.manager else 'mixed'
                     )
                     records[application_id] = replace(
-                        previous,
-                        runtime=RuntimeDefinition(
-                            manager,
-                            tuple(dict.fromkeys((*previous.runtime.process_names, process.name))),
-                        ),
-                        sources=tuple(dict.fromkeys((*previous.sources, process.manager))),
+                        current,
+                        runtime=RuntimeDefinition(manager, names),
+                        sources=tuple(dict.fromkeys((*current.sources, process.manager))),
                     )
-                by_identity[canonical] = application_id
+                if not technical:
+                    aliases.setdefault(canonical, set()).add(application_id)
 
-            route_map: list[tuple[NginxRoute, str]] = []
+            route_map: list[tuple[NginxRoute, str, re.Pattern[str] | None]] = []
             for route in routes:
                 manual_match = self.manual_matcher.match(route.path, route.domain)
-                candidates = {
-                    by_identity.get(identity(process.name))
-                    for process in processes
-                    if route.port is not None and route.port in process.ports
-                }
-                candidates.discard(None)
-                if not candidates:
-                    route_name = identity(route.path.strip('/').split('/')[0])
-                    if route_name in by_identity:
-                        candidates.add(by_identity[route_name])
-                if not candidates:
-                    domain_name = identity(route.domain.split('.', 1)[0])
-                    if domain_name in by_identity:
-                        candidates.add(by_identity[domain_name])
-                if manual_match.application_id in records:
-                    application_id = manual_match.application_id
-                elif len(candidates) == 1:
-                    application_id = next(iter(candidates))
-                else:
-                    # Ambiguous ports stay separate. Optional apps.yml can set
-                    # an explicit request_matching prefix for those deployments.
-                    key = route.target or f'{route.domain}:{route.path}'
-                    application_id = 'nginx:' + hashlib.sha256(key.encode()).hexdigest()[:12]
-                    records.setdefault(application_id, ApplicationDefinition(
-                        application_id,
-                        route.domain if route.path == '/' else route.path.strip('/'),
-                        sources=('nginx',),
-                    ))
-                application = records[application_id]
-                records[application_id] = replace(
-                    application,
-                    domains=tuple(dict.fromkeys((*application.domains, route.domain))),
-                    routes=tuple(dict.fromkeys((*application.routes, route.path))),
-                    sources=tuple(dict.fromkeys((*application.sources, 'nginx'))),
+                score_by_id: dict[str, float] = {}
+                for process in processes:
+                    process_id = next((
+                        item.id for item in manual_items
+                        if item.runtime and process.name in item.runtime.process_names
+                    ), None) or f'auto:{identity(process.name) or hashlib.sha256(process.name.encode()).hexdigest()[:12]}'
+                    if route.port and route.port in process.ports and process_id in records:
+                        score_by_id[process_id] = max(score_by_id.get(process_id, 0), 0.98)
+                for alias, confidence in self._route_aliases(route):
+                    for candidate in aliases.get(alias, ()):
+                        score_by_id[candidate] = max(score_by_id.get(candidate, 0), confidence)
+
+                forced_id = manual_match.application_id if manual_match.application_id in records else None
+                selected_id, confidence = self._choose_candidate(score_by_id)
+                if forced_id:
+                    selected_id, confidence = forced_id, 1.0
+                regex = _safe_regex(route.path) if route.match_mode in {'regex', 'regex_ci'} else None
+                if regex is not None and route.match_mode == 'regex_ci':
+                    regex = re.compile(route.path, re.I)
+
+                if selected_id is not None:
+                    current = records[selected_id]
+                    has_runtime = current.runtime is not None
+                    records[selected_id] = replace(
+                        current,
+                        domains=tuple(dict.fromkeys((*current.domains, route.domain))),
+                        routes=tuple(dict.fromkeys((*current.routes, route.path))),
+                        sources=tuple(dict.fromkeys((*current.sources, 'nginx'))),
+                        correlation_confidence=max(current.correlation_confidence, confidence),
+                        correlation_state='fully_correlated' if has_runtime else 'route_only',
+                        route_classifications=tuple(dict.fromkeys((*current.route_classifications, route.classification))),
+                    )
+                    route_map.append((route, selected_id, regex))
+                    continue
+
+                item_type = route.classification
+                if item_type == 'application':
+                    item_type = 'orphan_route'
+                raw_name = route.path
+                key = f'{item_type}:{route.domain}:{route.path}:{route.target or ""}'
+                item_id = 'nginx:' + hashlib.sha256(key.encode()).hexdigest()[:16]
+                display_name = (
+                    f'Recursos estáticos · {route.domain}' if item_type == 'static_pattern'
+                    else f'Padrão técnico · {route.domain}' if item_type == 'technical_pattern'
+                    else _friendly(raw_name, domain=route.domain, path=route.path)
                 )
-                route_map.append((route, application_id))
-            self._applications = tuple(records.values())
-            self._by_id = records
+                records[item_id] = ApplicationDefinition(
+                    id=item_id, name=display_name, domains=(route.domain,), routes=(route.path,),
+                    sources=('nginx',), type=item_type, raw_name=raw_name,
+                    display_name=display_name, correlation_confidence=0.0 if item_type in {'static_pattern', 'technical_pattern'} else 0.3,
+                    correlation_state='pattern_only' if item_type in {'static_pattern', 'technical_pattern'} else 'route_only',
+                    route_classifications=(route.classification,),
+                )
+                # Orphan literal routes can receive HTTP telemetry. Regexes are only
+                # evaluated for known applications after a safe process correlation.
+                if item_type == 'orphan_route' and route.match_mode not in {'regex', 'regex_ci'}:
+                    route_map.append((route, item_id, None))
+
+            normalized: dict[str, ApplicationDefinition] = {}
+            for item_id, item in records.items():
+                correlation_state = item.correlation_state
+                if item.runtime is not None and item.routes:
+                    correlation_state = 'fully_correlated'
+                elif item.runtime is not None:
+                    correlation_state = 'runtime_only'
+                elif item.routes and item.type == 'application':
+                    correlation_state = 'route_only'
+                normalized[item_id] = replace(
+                    item,
+                    display_name=item.display_name or _friendly(item.raw_name or item.name),
+                    raw_name=item.raw_name or item.name,
+                    discovery_source='+'.join(item.sources) or 'manual',
+                    correlation_state=correlation_state,
+                )
+
+            self._applications = tuple(sorted(
+                normalized.values(),
+                key=lambda item: (_TYPE_ORDER.get(item.type, 2), item.display_name or item.name.casefold()),
+            ))
+            self._by_id = normalized
             self._routes = tuple(route_map)
             self._cached_at = monotonic()
+
+    @staticmethod
+    def _choose_candidate(scores: dict[str, float]) -> tuple[str | None, float]:
+        if not scores:
+            return None, 0.0
+        ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+        if len(ordered) > 1 and ordered[0][1] - ordered[1][1] < 0.15:
+            return None, ordered[0][1]
+        return ordered[0]
+
+    @staticmethod
+    def _route_aliases(route: NginxRoute) -> tuple[tuple[str, float], ...]:
+        values: list[tuple[str, float]] = []
+        domain_parts = route.domain.removeprefix('*.').split('.')
+        for part in domain_parts[:-1]:
+            alias = identity(part)
+            if alias and alias not in {'www', 'api', 'www-api'}:
+                values.append((alias, 0.72))
+        if route.match_mode not in {'regex', 'regex_ci'}:
+            first_path = route.path.strip('/').split('/', 1)[0]
+            alias = identity(first_path)
+            if alias and alias not in {'api', 'assets', 'asset', 'static', 'public'}:
+                values.append((alias, 0.58))
+        return tuple(values)

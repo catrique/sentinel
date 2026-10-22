@@ -15,6 +15,10 @@ from app.modules.applications.queries.application_schema import (
     ApplicationProcess,
     ApplicationRecentAccess,
     ApplicationSummary,
+    ApplicationReason,
+    ApplicationSection,
+    ApplicationDetailsSections,
+    MonitoringCoverage,
     ApplicationStatus,
     RequestTelemetryStatus,
     TrafficStatus,
@@ -186,6 +190,10 @@ class ApplicationMonitoringService:
             availability_events=(
                 self.state_store.availability(application.id) if self.state_store else []
             ),
+            sections=self._detail_sections(
+                summary, processes, manager, events, endpoints, errors, recent_accesses,
+                self.state_store.availability(application.id) if self.state_store else None,
+            ),
         )
 
     def _summary(
@@ -236,22 +244,70 @@ class ApplicationMonitoringService:
             for process in processes
             if process.memory_bytes is not None
         ]
+        runtime_available = application.runtime is not None and runtime.providers.get(
+            application.runtime.type, runtime.availability
+        ) != 'unavailable'
+        http_available = requests.telemetry_active
+        reasons = self._reasons(application, runtime, requests, processes, events)
+        runtime_state = (
+            runtime_status if runtime_available else
+            'not_detected' if application.runtime is None else 'unavailable'
+        )
+        correlation = application.correlation_state
+        coverage_state = (
+            'not_monitored' if application.type in {'static_pattern', 'technical_pattern', 'unknown'}
+            else 'full' if runtime_available and http_available and correlation == 'full'
+            else 'runtime_only' if runtime_available and not http_available
+            else 'http_only' if not runtime_available and http_available
+            else 'partial' if runtime_available or http_available
+            else 'unavailable'
+        )
+        overall = (
+            'not_monitored' if coverage_state == 'not_monitored'
+            else 'offline' if runtime_status == 'offline' and runtime_available
+            else 'online' if runtime_status == 'online' and coverage_state == 'full'
+            else 'degraded' if runtime_status in {'degraded', 'offline'} and runtime_available
+            else 'partial'
+        )
+        route = next((r for r in application.routes if r and not r.startswith(('~', '^'))), None)
+        display_name = application.display_name or application.name.replace('-', ' ').replace('_', ' ').title()
         return ApplicationSummary(
             id=application.id,
             name=application.name,
+            display_name=display_name,
+            raw_name=application.raw_name or application.name,
+            type=application.type,
+            discovery_source=', '.join(application.sources) or 'unknown',
+            correlation_confidence=application.correlation_confidence,
+            correlation_state=correlation,
+            overall_status=overall,
             host_id=self.state_store.host_id() if self.state_store else None,
+            host=application.domains[0] if application.domains else None,
+            base_route=route,
             domains=list(application.domains),
             routes=list(application.routes),
             sources=list(application.sources),
             status=runtime_status,
-            runtime_status=runtime_status,
+            runtime_status=runtime_state,
             traffic_status=self._traffic_status(requests, last_access),
             request_telemetry_status=telemetry_status,
+            http_telemetry_status=telemetry_status,
+            monitoring_coverage=MonitoringCoverage(
+                state=coverage_state, runtime=runtime_available, http_telemetry=http_available,
+                latency=http_available and bool(events), errors=http_available,
+                availability_history=self.state_store is not None,
+            ),
+            reasons=reasons,
+            short_reason=reasons[0].message if reasons else 'Monitoramento operacional.',
+            detailed_reason='; '.join(reason.message for reason in reasons) if reasons else 'Aplicação correlacionada e fontes de monitoramento disponíveis.',
             cpu_percent=round(sum(cpu_values), 2) if cpu_values else None,
             memory_bytes=sum(memory_values) if memory_values else None,
+            cpu=round(sum(cpu_values), 2) if cpu_values else None,
+            ram=sum(memory_values) if memory_values else None,
             requests_today=today_requests if self.state_store else statistics['requests_today'],
             requests_last_hour=statistics['requests_last_hour'],
             requests_last_7_days=sum(row['raw_requests'] for row in daily) if daily else None,
+            requests_7d=sum(row['raw_requests'] for row in daily) if daily else None,
             popularity_requests_last_7_days=sum(row['popularity_requests'] for row in daily) if daily else None,
             daily_requests=[{
                 'day': row['day'], 'raw_requests': row['raw_requests'],
@@ -262,15 +318,18 @@ class ApplicationMonitoringService:
             average_ms=today_average_ms if self.state_store else latency['average_ms'],
             p90_ms=latency['p90_ms'],
             p95_ms=latency['p95_ms'],
+            p95=latency['p95_ms'],
             p99_ms=latency['p99_ms'],
             client_errors=today_client_errors if self.state_store else statistics['status_4xx'],
             server_errors=today_server_errors if self.state_store else statistics['status_5xx'],
+            errors_5xx=today_server_errors if self.state_store else statistics['status_5xx'],
             error_rate_percent=(
                 round((today_client_errors + today_server_errors) / today_requests * 100, 2)
                 if today_requests and today_client_errors is not None and today_server_errors is not None
                 else 0 if today_requests == 0 else None
             ) if self.state_store else statistics['error_rate_percent'],
             restart_count=sum(process.restart_count for process in processes),
+            restarts=sum(process.restart_count for process in processes),
             last_access_at=last_access,
             last_access_ip=statistics['last_access_ip'],
             request_coverage_from=requests.coverage_start,
@@ -344,6 +403,75 @@ class ApplicationMonitoringService:
         if online:
             return 'degraded'
         return 'offline'
+
+    @staticmethod
+    def _reasons(application, runtime, requests, processes, events) -> list[ApplicationReason]:
+        reasons: list[ApplicationReason] = []
+        if application.type in {'technical_pattern', 'static_pattern'}:
+            reasons.append(ApplicationReason(
+                code='discovered_from_pattern_only',
+                message='Item técnico descoberto apenas por um padrão Nginx; não foi identificado como aplicação.',
+            ))
+        if application.type == 'orphan_route' or (
+            (application.routes or application.domains)
+            and application.correlation_state not in {'full', 'fully_correlated'}
+        ):
+            reasons.append(ApplicationReason(
+                code='correlation_failed' if application.type == 'orphan_route' else 'partial_correlation',
+                message='Rota e runtime não puderam ser associados com confiança suficiente.',
+            ))
+        if application.runtime is None:
+            reasons.append(ApplicationReason(code='no_runtime_detected', message='Nenhum processo ou serviço foi associado.'))
+        elif runtime.providers.get(application.runtime.type, runtime.availability) == 'unavailable':
+            reasons.append(ApplicationReason(code=f"{application.runtime.type}_unavailable", message=f"Fonte de runtime {application.runtime.type} indisponível."))
+        elif processes and not any(p.status == 'online' for p in processes):
+            reasons.append(ApplicationReason(code='runtime_offline', message='Runtime associado, mas nenhum processo está online.'))
+        state_reasons = {
+            'inaccessible': ('nginx_permission_denied', 'Sem permissão para ler os logs Nginx configurados.'),
+            'missing': ('nginx_log_unavailable', 'Arquivo de log Nginx configurado não foi encontrado.'),
+            'disabled': ('nginx_disabled', 'Coleta dos logs Nginx está desabilitada.'),
+            'not_configured': ('nginx_not_configured', 'Nenhuma origem de log Nginx foi configurada ou descoberta.'),
+            'pending': ('nginx_pending', 'A coleta dos logs Nginx ainda não executou.'),
+            'storage_error': ('telemetry_storage_error', 'Falha ao persistir os checkpoints da telemetria HTTP.'),
+        }
+        failed_source = next((state for state in requests.source_states if state in state_reasons), None)
+        code_message = state_reasons.get(failed_source or requests.state)
+        if code_message:
+            reasons.append(ApplicationReason(code=code_message[0], message=code_message[1]))
+        elif requests.telemetry_active and not events:
+            reasons.append(ApplicationReason(code='no_http_events', message='Telemetria disponível, sem eventos HTTP para esta aplicação no período carregado.'))
+        return reasons
+
+    @staticmethod
+    def _detail_sections(summary, processes, manager, events, endpoints, errors, recent, availability):
+        http_ok = summary.http_telemetry_status == 'active'
+        telemetry_reason = summary.reasons[-1] if summary.reasons else None
+        runtime_ok = summary.monitoring_coverage.runtime
+        runtime_reason = next((r for r in summary.reasons if r.code in {
+            'no_runtime_detected', 'pm2_unavailable', 'docker_unavailable', 'systemd_unavailable',
+            'runtime_offline', 'partial_correlation', 'correlation_failed',
+        }), None)
+        def section(available, reason=None, data=None, empty_code=None, empty_message=None):
+            return ApplicationSection(
+                available=available,
+                reason_code=reason.code if reason else (empty_code if not available else None),
+                reason_message=reason.message if reason else (empty_message if not available else None),
+                data=data,
+            )
+        latency_data = {'average_ms': summary.average_ms, 'p90_ms': summary.p90_ms,
+                        'p95_ms': summary.p95_ms, 'p99_ms': summary.p99_ms}
+        return ApplicationDetailsSections(
+            summary=section(True, data=summary.model_dump(mode='json')),
+            availability=section(availability is not None, data=availability,
+                                 empty_code='availability_store_unavailable',
+                                 empty_message='Histórico de disponibilidade não está persistido.'),
+            runtime=section(runtime_ok, runtime_reason, {'manager': manager, 'processes': [ApplicationMonitoringService._process_dict(p) for p in processes]}, 'no_runtime_detected', 'Nenhum runtime foi associado.'),
+            http_telemetry=section(http_ok, telemetry_reason, {'status': summary.http_telemetry_status, 'requests_today': summary.requests_today, 'requests_7d': summary.requests_7d, 'last_access_at': summary.last_access_at, 'events_loaded': summary.request_events_loaded}, 'nginx_log_unavailable', 'Telemetria HTTP indisponível.'),
+            latency=section(http_ok and bool(events), telemetry_reason if not http_ok else None, latency_data, 'no_http_events', 'Ainda não há eventos para calcular latência.'),
+            endpoints=section(http_ok and bool(events), telemetry_reason if not http_ok else None, [ApplicationMonitoringService._endpoint_dict(i) for i in endpoints], 'no_http_events', 'Ainda não há eventos HTTP por endpoint.'),
+            errors=section(http_ok, telemetry_reason, {'items': [ApplicationMonitoringService._error_dict(i) for i in errors], 'errors_5xx': summary.errors_5xx}, 'nginx_log_unavailable', 'Telemetria HTTP indisponível.'),
+            recent_accesses=section(http_ok and bool(events), telemetry_reason if not http_ok else None, recent, 'no_http_events', 'Ainda não há acessos recentes.'),
+        )
 
     @staticmethod
     def _traffic_status(

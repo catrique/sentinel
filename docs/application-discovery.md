@@ -1,0 +1,13 @@
+# Descoberta e cobertura das aplicações
+
+O endpoint `GET /api/applications` continua retornando `{ "items": [...] }` e mantém os campos anteriores. Cada item agora também inclui `display_name`, `raw_name`, `type`, `discovery_source`, `correlation_confidence`, `correlation_state`, `overall_status`, `runtime_status`, `http_telemetry_status`, `monitoring_coverage`, `reasons`, `short_reason`, `detailed_reason`, `cpu`, `ram`, `requests_7d`, `p95`, `errors_5xx`, `restarts`, `base_route` e `host`.
+
+`type` classifica os registros como `application`, `orphan_route`, `static_pattern`, `technical_pattern` ou `unknown`. Aplicações são ordenadas primeiro, rotas sem runtime depois e padrões/artefatos por último. `raw_name` preserva o sinal original; `display_name` é adequado para interface. `correlation_confidence` varia de 0 a 1. `correlation_state` informa `fully_correlated`, `runtime_only`, `route_only` ou `pattern_only`.
+
+Runtime e telemetria HTTP são estados independentes. `runtime_status` pode ser `online`, `degraded`, `offline`, `not_detected` ou `unavailable`; `http_telemetry_status` distingue coleta ativa de desabilitada/configuração ausente/indisponível. `monitoring_coverage.state` informa quais fontes estão efetivamente disponíveis. `reasons` fornece códigos estáveis e mensagens correspondentes, como `no_runtime_detected`, `nginx_permission_denied`, `nginx_log_unavailable`, `no_http_events` e `correlation_failed`. Nenhum evento HTTP com fonte disponível é diferente de telemetria indisponível.
+
+O detalhe `GET /api/applications/{id}` mantém os campos anteriores e acrescenta `sections`: `summary`, `availability`, `runtime`, `http_telemetry`, `latency`, `endpoints`, `errors` e `recent_accesses`. Cada seção contém `available`, `reason_code`, `reason_message` e `data`; fontes indisponíveis permanecem explicitamente indisponíveis, sem preencher métricas com valores estimados.
+
+PM2, Docker e systemd são correlacionados com Nginx primeiro pela porta/upstream, depois por domínio e prefixo de rota. Correlação ambígua fica parcial e não une os candidatos. Regex de Nginx só é associada a runtime identificado; regex de arquivos estáticos e padrões não associados são itens técnicos, nunca aplicações principais. Associações manuais existentes continuam disponíveis para resolver ambiguidades.
+
+Limites: a descoberta é conservadora e não interpreta toda a gramática de Nginx. Domínios genéricos, upstreams indiretos não resolvidos e serviços sem porta/nome relacionado podem permanecer parcialmente correlacionados. A ausência de coleta de logs impede métricas HTTP, mesmo quando o processo está online.

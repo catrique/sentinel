@@ -29,3 +29,10 @@ class ApplicationDefinition:
     domains: tuple[str, ...] = ()
     routes: tuple[str, ...] = ()
     sources: tuple[str, ...] = ()
+    type: str = 'application'
+    raw_name: str | None = None
+    display_name: str | None = None
+    correlation_confidence: float = 0.0
+    correlation_state: str = 'partial'
+    route_classifications: tuple[str, ...] = ()
+    discovery_source: str = ''

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -9,35 +9,90 @@ ApplicationStatus = Literal[
 TrafficStatus = Literal['active', 'idle', 'unavailable']
 RequestTelemetryStatus = Literal['active', 'disabled', 'unavailable', 'not_configured']
 ProcessStatus = Literal['online', 'offline', 'errored', 'not_found', 'unavailable']
+ApplicationType = Literal['application', 'orphan_route', 'static_pattern', 'technical_pattern', 'unknown']
+RuntimeState = Literal['online', 'degraded', 'offline', 'not_detected', 'unavailable', 'not_monitored']
+OverallState = Literal['online', 'degraded', 'offline', 'partial', 'not_monitored']
+
+
+class ApplicationReason(BaseModel):
+    code: str
+    message: str
+
+
+class MonitoringCoverage(BaseModel):
+    state: Literal['full', 'runtime_only', 'http_only', 'partial', 'unavailable', 'not_monitored']
+    runtime: bool
+    http_telemetry: bool
+    latency: bool
+    errors: bool
+    availability_history: bool
+
+
+class ApplicationSection(BaseModel):
+    available: bool
+    reason_code: str | None = None
+    reason_message: str | None = None
+    data: Any = None
+
+
+class ApplicationDetailsSections(BaseModel):
+    summary: ApplicationSection
+    availability: ApplicationSection
+    runtime: ApplicationSection
+    http_telemetry: ApplicationSection
+    latency: ApplicationSection
+    endpoints: ApplicationSection
+    errors: ApplicationSection
+    recent_accesses: ApplicationSection
 
 
 class ApplicationSummary(BaseModel):
     id: str
     name: str
+    display_name: str
+    raw_name: str
+    type: ApplicationType
+    discovery_source: str
+    correlation_confidence: float = Field(ge=0, le=1)
+    correlation_state: str
+    overall_status: OverallState
     host_id: str | None = None
+    host: str | None = None
+    base_route: str | None = None
     domains: list[str] = Field(default_factory=list)
     routes: list[str] = Field(default_factory=list)
     sources: list[str] = Field(default_factory=list)
     status: ApplicationStatus
-    runtime_status: ApplicationStatus
+    runtime_status: RuntimeState
     traffic_status: TrafficStatus
     request_telemetry_status: RequestTelemetryStatus
+    http_telemetry_status: RequestTelemetryStatus
+    monitoring_coverage: MonitoringCoverage
+    reasons: list[ApplicationReason] = Field(default_factory=list)
+    short_reason: str
+    detailed_reason: str
     cpu_percent: float | None = Field(default=None, ge=0)
     memory_bytes: int | None = Field(default=None, ge=0)
+    cpu: float | None = Field(default=None, ge=0)
+    ram: int | None = Field(default=None, ge=0)
     requests_today: int | None = Field(default=None, ge=0)
     requests_last_hour: int | None = Field(default=None, ge=0)
     requests_last_7_days: int | None = Field(default=None, ge=0)
+    requests_7d: int | None = Field(default=None, ge=0)
     popularity_requests_last_7_days: int | None = Field(default=None, ge=0)
     daily_requests: list[dict] = Field(default_factory=list)
     unique_ips_today: int | None = Field(default=None, ge=0)
     average_ms: float | None = Field(default=None, ge=0)
     p90_ms: float | None = Field(default=None, ge=0)
     p95_ms: float | None = Field(default=None, ge=0)
+    p95: float | None = Field(default=None, ge=0)
     p99_ms: float | None = Field(default=None, ge=0)
     client_errors: int | None = Field(default=None, ge=0, serialization_alias='4xx')
     server_errors: int | None = Field(default=None, ge=0, serialization_alias='5xx')
+    errors_5xx: int | None = Field(default=None, ge=0)
     error_rate_percent: float | None = Field(default=None, ge=0, le=100)
     restart_count: int = Field(ge=0)
+    restarts: int = Field(ge=0)
     last_access_at: datetime | None
     last_access_ip: str | None
     request_coverage_from: datetime | None
@@ -149,3 +204,4 @@ class ApplicationDetail(ApplicationSummary):
     slowest_endpoints: list[ApplicationEndpoint]
     top_errors: list[ApplicationError]
     availability_events: list[dict] = Field(default_factory=list)
+    sections: ApplicationDetailsSections

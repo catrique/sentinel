@@ -233,6 +233,8 @@ class ApplicationMonitoringServiceTests(unittest.TestCase):
         )
         item = self.service(processes).list_applications()[0]
         self.assertEqual(item.runtime_status, 'online')
+        self.assertEqual(item.overall_status, 'partial')
+        self.assertEqual(item.monitoring_coverage.state, 'partial')
         self.assertEqual(item.cpu_percent, 2)
         self.assertEqual(item.memory_bytes, 150)
 
@@ -264,6 +266,9 @@ class ApplicationMonitoringServiceTests(unittest.TestCase):
         self.assertEqual(detail.http.last_access.client_ip, '2001:db8::10')
         self.assertEqual(detail.recent_accesses[0].timestamp, newest)
         self.assertEqual(detail.recent_accesses[0].client_ip, '2001:db8::10')
+        self.assertTrue(detail.sections.http_telemetry.available)
+        self.assertTrue(detail.sections.runtime.available)
+        self.assertEqual(detail.sections.latency.data['p95_ms'], detail.p95_ms)
 
     def test_active_empty_source_returns_zero_counts_without_last_access(self) -> None:
         item = self.service(events=(), repository_state='empty').list_applications()[0]
@@ -275,6 +280,8 @@ class ApplicationMonitoringServiceTests(unittest.TestCase):
         self.assertIsNone(item.last_access_at)
         self.assertIsNone(item.last_access_ip)
         self.assertIsNone(item.p95_ms)
+        self.assertEqual(item.reasons[0].code, 'runtime_offline')
+        self.assertIn('nenhum processo', item.short_reason.lower())
 
     def test_missing_http_source_returns_null_metrics_instead_of_zeros(self) -> None:
         item = self.service(repository_state='missing').list_applications()[0]
@@ -284,6 +291,7 @@ class ApplicationMonitoringServiceTests(unittest.TestCase):
         self.assertIsNone(item.last_access_ip)
         self.assertIsNone(item.p95_ms)
         self.assertIsNone(item.error_rate_percent)
+        self.assertEqual(item.reasons[-1].code, 'nginx_log_unavailable')
 
 
 class ApplicationsEndpointsTests(unittest.TestCase):
@@ -337,11 +345,19 @@ class ApplicationsEndpointsTests(unittest.TestCase):
         response = self.client.get('/api/applications', headers=self.headers)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['items'][0]['status'], 'unknown')
+        item = response.json()['items'][0]
+        self.assertIn('overall_status', item)
+        self.assertIn('monitoring_coverage', item)
+        self.assertEqual(item['runtime_status'], 'not_detected')
         detail = self.client.get('/api/applications/example', headers=self.headers)
         self.assertEqual(detail.status_code, 200)
         self.assertIn('http', detail.json())
         self.assertIn('recent_accesses', detail.json())
         self.assertIn('slowest_endpoints', detail.json())
+        self.assertEqual(set(detail.json()['sections']), {
+            'summary', 'availability', 'runtime', 'http_telemetry', 'latency',
+            'endpoints', 'errors', 'recent_accesses',
+        })
         self.assertIn('4xx', detail.json())
         missing = self.client.get('/api/applications/missing', headers=self.headers)
         self.assertEqual(missing.status_code, 404)

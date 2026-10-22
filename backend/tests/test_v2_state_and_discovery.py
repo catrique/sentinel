@@ -148,8 +148,32 @@ class DiscoveryTests(unittest.TestCase):
         applications = registry.list()
         self.assertEqual(len(applications), 1)
         self.assertEqual(applications[0].routes, ('/',))
+        self.assertEqual(applications[0].type, 'application')
+        self.assertEqual(applications[0].correlation_state, 'fully_correlated')
+        self.assertGreaterEqual(applications[0].correlation_confidence, 0.98)
         self.assertEqual(registry.match('/', 'web.example.test').application_id,
                          applications[0].id)
+
+    def test_route_patterns_are_not_promoted_to_application(self):
+        routes, _ = NginxDiscovery.parse('''
+            server { server_name example.test;
+              location ~* \\.(css|js|png)$ { root /srv/www; }
+              location ~ ^/api/(v[0-9]+)/ { proxy_pass http://127.0.0.1:8080; }
+            }
+        ''')
+        self.assertEqual(routes[0].classification, 'static_pattern')
+        self.assertEqual(routes[0].match_mode, 'regex_ci')
+        self.assertEqual(routes[1].classification, 'technical_pattern')
+        self.assertEqual(routes[1].match_mode, 'regex')
+
+    def test_literal_route_without_runtime_is_orphan_and_explained(self):
+        nginx = type('Nginx', (), {'snapshot': lambda self: NginxDiscoverySnapshot(
+            'available', (NginxRoute('orphan.example.test', '/v1/', None, None),), ()
+        )})()
+        runtime = type('Runtime', (), {'snapshot': lambda self: RuntimeSnapshot('mixed', 'available', (), {})})()
+        app = DiscoveredApplicationRegistry(runtime, nginx, {'applications': []}).list()[0]
+        self.assertEqual(app.type, 'orphan_route')
+        self.assertEqual(app.correlation_state, 'route_only')
 
 
 class AgentEndpointTests(unittest.TestCase):

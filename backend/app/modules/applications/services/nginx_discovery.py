@@ -17,6 +17,9 @@ class NginxRoute:
     path: str
     target: str | None
     port: int | None
+    match_mode: str = 'prefix'
+    classification: str = 'application'
+    static: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,7 +108,12 @@ class NginxDiscovery:
                     current_server = {'domains': [], 'locations': []}
                 if keyword == 'location' and current_server is not None:
                     parts = value.split()
-                    current_location = {'path': parts[-1] if parts else '/', 'target': None}
+                    modifier = parts[0] if parts and parts[0] in {'=', '^~', '~', '~*'} else ''
+                    current_location = {
+                        'path': parts[-1] if parts else '/', 'target': None,
+                        'match_mode': 'regex_ci' if modifier == '~*' else 'regex' if modifier == '~' else 'exact' if modifier == '=' else 'prefix',
+                        'static': False,
+                    }
                 continue
             if token == '}':
                 if not stack:
@@ -122,7 +130,24 @@ class NginxDiscovery:
                             port = parsed.port if parsed and parsed.hostname else None
                             if port is None and parsed and parsed.hostname:
                                 port = upstreams.get(parsed.hostname)
-                            routes.append(NginxRoute(domain, location['path'], target, port))
+                            path = location['path']
+                            raw_static = bool(re.search(
+                                r'(?i)(?:\\?\.(?:css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|woff2?|ttf|eot|pdf|zip))(?:[|)$]|$)',
+                                path,
+                            ))
+                            static = bool(location['static'] or raw_static or (
+                                location['match_mode'] not in {'regex', 'regex_ci'}
+                                and re.match(r'^/(?:assets?|static|public|media|fonts?)(?:/|$)', path, re.I)
+                            ))
+                            classification = (
+                                'static_pattern' if static
+                                else 'technical_pattern' if location['match_mode'] in {'regex', 'regex_ci'}
+                                else 'application'
+                            )
+                            routes.append(NginxRoute(
+                                domain, path, target, port, location['match_mode'],
+                                classification, static,
+                            ))
                     current_server = None
                 continue
             keyword, _, value = statement.partition(' ')
@@ -132,6 +157,8 @@ class NginxDiscovery:
                 )
             elif keyword == 'proxy_pass' and current_location is not None:
                 current_location['target'] = value
+            elif keyword in {'root', 'alias'} and current_location is not None:
+                current_location['static'] = True
             elif keyword == 'access_log':
                 parts = value.split()
                 if len(parts) >= 2 and parts[1] == 'sentinel_json' and parts[0].startswith('/'):
