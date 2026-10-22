@@ -14,7 +14,7 @@ import { GetApplicationQuery } from '../queries/get-application/get-application.
 import type { ApplicationsResponse } from '../queries/list-applications/list-applications.model';
 import { ListApplicationsQuery } from '../queries/list-applications/list-applications.query';
 
-const POLLING_INTERVAL_MS = 5_000;
+const POLLING_INTERVAL_MS = 15_000;
 
 export type ApplicationsPollingEvent<T> =
   | { kind: 'success'; data: T }
