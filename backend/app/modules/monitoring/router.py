@@ -50,6 +50,16 @@ class MonitoringOverviewResponse(BaseModel):
     mysql_state: str
 
 
+class ManagementHistoryResponse(BaseModel):
+    requests: list[dict]
+    requests_state: str
+    incidents: list[dict]
+    application_ranking: list[dict]
+    least_used_applications: list[dict]
+    host_history: dict[str, list[dict]]
+    retention_days: int
+
+
 class AgentSnapshot(BaseModel):
     host_id: str = Field(min_length=1, max_length=128)
     hostname: str = Field(min_length=1, max_length=255)
@@ -191,6 +201,27 @@ async def overview(
     _username: Annotated[str, Depends(require_authenticated_user)],
 ) -> MonitoringOverviewResponse:
     return await query.run()
+
+
+@router.get('/overview/history', response_model=ManagementHistoryResponse)
+async def overview_history(
+    request: Request,
+    _username: Annotated[str, Depends(require_authenticated_user)],
+) -> ManagementHistoryResponse:
+    store = request.app.state.state_store
+    applications = {item.id: item.display_name for item in request.app.state.application_registry.list()}
+    ranking = [{**item, 'display_name': applications.get(item['application_id'], item['application_id'])}
+               for item in store.application_totals(30)]
+    return ManagementHistoryResponse(
+        requests=store.daily_totals(30),
+        requests_state=request.app.state.nginx_access_log_repository.current().state,
+        incidents=store.incidents(30),
+        application_ranking=ranking[:10],
+        least_used_applications=sorted(ranking, key=lambda item: item['requests'])[:5],
+        host_history={metric: store.metric_history('host', metric, 30)
+                      for metric in ('cpu_percent', 'memory_percent', 'disk_percent')},
+        retention_days=store.retention_days,
+    )
 
 
 @router.get('/hosts', response_model=HostsResponse)

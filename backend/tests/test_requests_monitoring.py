@@ -504,6 +504,7 @@ class RequestsEndpointsTests(unittest.TestCase):
             'SENTINEL_NGINX_ENABLED': 'true',
             'SENTINEL_NGINX_ACCESS_LOG': str(self.log_path),
             'SENTINEL_NGINX_MAX_EVENTS': '100',
+            'SENTINEL_STATE_DB_PATH': str(root / 'state.sqlite3'),
         }
         self.enterContext(patch.dict(os.environ, environment, clear=True))
         settings = Settings(_env_file=None)

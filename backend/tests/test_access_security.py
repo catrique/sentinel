@@ -1,6 +1,7 @@
 import asyncio
 import os
 import secrets
+import tempfile
 import unittest
 from ipaddress import ip_address, ip_network
 from pathlib import Path
@@ -22,6 +23,7 @@ class AccessSecurityTests(unittest.TestCase):
         cls.password = secrets.token_urlsafe(24)
         cls.password_hash = hash_password(cls.password)
         cls.secret_key = secrets.token_urlsafe(48)
+        cls.state_directory = tempfile.TemporaryDirectory(prefix='sentinel-access-test-')
         # Import the real application using only isolated test configuration.
         # Never depend on credentials or network permissions in the real .env.
         with patch.dict(os.environ, cls.build_environment(), clear=True):
@@ -30,6 +32,10 @@ class AccessSecurityTests(unittest.TestCase):
 
             cls.create_app = staticmethod(create_app)
             get_settings.cache_clear()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.state_directory.cleanup()
 
     @classmethod
     def build_environment(cls) -> dict[str, str]:
@@ -44,6 +50,7 @@ class AccessSecurityTests(unittest.TestCase):
             'SENTINEL_ALLOWED_ORIGINS': 'http://localhost:5173',
             'SENTINEL_ALLOWED_HOSTS': 'localhost,127.0.0.1,sentinel.example.test',
             'SENTINEL_APPS_CONFIG': str(Path(__file__).parents[1] / 'apps.example.yml'),
+            'SENTINEL_STATE_DB_PATH': str(Path(cls.state_directory.name) / 'state.sqlite3'),
         }
 
     def setUp(self) -> None:

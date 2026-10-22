@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.core.config import Settings
+from app.core.state_store import StateStore
 from app.modules.database.collectors.mysql_metrics_collector import MysqlMetricsCollector
 from app.modules.database.queries.database_schema import (
     DatabaseConnectionSummary, DatabaseOverviewResponse, DatabaseProcessesResponse,
@@ -25,6 +26,7 @@ class MysqlMetricsSampler:
     def __init__(
         self, settings: Settings, client: MysqlClient,
         collector: MysqlMetricsCollector, process_monitor: MysqlProcessMonitor,
+        state_store: StateStore | None = None,
     ) -> None:
         self.enabled = settings.mysql_enabled
         self.interval_seconds = settings.mysql_sample_interval_seconds
@@ -32,6 +34,7 @@ class MysqlMetricsSampler:
         self.client = client
         self.collector = collector
         self.process_monitor = process_monitor
+        self.state_store = state_store
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
@@ -115,6 +118,16 @@ class MysqlMetricsSampler:
             self._previous_counters, self._previous_time = counters, now
             self._processes, self._processes_message = raw.processes, raw.processes_message
             self._history.append(point)
+        if self.state_store:
+            try:
+                self.state_store.record_metric('mysql', {
+                    'queries_per_second': overview.queries.per_second,
+                    'connections': overview.connections.current,
+                    'cpu_percent': overview.process.cpu_percent if overview.process else None,
+                    'memory_bytes': overview.process.memory_bytes if overview.process else None,
+                }, overview.sampled_at)
+            except Exception:
+                logger.exception('Falha ao persistir agregados MySQL.')
 
     def rank_once(self) -> None:
         if not self.enabled:

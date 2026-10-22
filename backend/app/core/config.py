@@ -1,4 +1,5 @@
 import logging
+import os
 from functools import lru_cache
 from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
@@ -13,6 +14,11 @@ logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_FILE = PROJECT_ROOT / ".env"
+_user_data_dir = (
+    Path(os.environ.get('LOCALAPPDATA', str(Path.home() / 'AppData' / 'Local'))) / 'Sentinel'
+    if os.name == 'nt' else Path.home() / '.local' / 'share' / 'sentinel'
+)
+DEFAULT_DATA_DIR = _user_data_dir
 IPNetwork = IPv4Network | IPv6Network
 
 
@@ -40,7 +46,13 @@ class Settings(BaseSettings):
     nginx_config_dir: Path = Path('/etc/nginx')
     nginx_max_events: int = Field(default=200_000, ge=1, le=1_000_000)
     nginx_sample_interval_seconds: float = Field(default=15, ge=1, le=300)
-    state_db_path: Path = Path('sentinel-state.sqlite3')
+    data_dir: Path = DEFAULT_DATA_DIR
+    state_db_path: Path | None = None
+    state_backup_path: Path | None = None
+    state_backup_interval_seconds: int = Field(default=86400, ge=60, le=2_592_000)
+    state_retention_days: int = Field(default=365, ge=30, le=3650)
+    state_hourly_retention_days: int = Field(default=90, ge=1, le=3650)
+    host_persistence_interval_seconds: float = Field(default=60, ge=10, le=3600)
     central_url: str | None = None
     agent_token: SecretStr = SecretStr('')
     agent_push_interval_seconds: float = Field(default=30, ge=5, le=3600)
@@ -73,7 +85,7 @@ class Settings(BaseSettings):
     allowed_origins: Annotated[tuple[str, ...], NoDecode] = ()
     allowed_hosts: Annotated[tuple[str, ...], NoDecode] = ()
 
-    @field_validator('system_disk_path', 'nginx_access_log', mode='before')
+    @field_validator('system_disk_path', 'nginx_access_log', 'state_backup_path', mode='before')
     @classmethod
     def parse_optional_path(cls, value: Any) -> Path | None:
         if value is None or (isinstance(value, str) and not value.strip()):

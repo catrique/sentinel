@@ -39,10 +39,17 @@ from app.security.ip_allowlist import IPAllowlistMiddleware
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     apps_config = load_apps_config(settings.apps_config)
-    state_path = settings.state_db_path.expanduser()
+    state_path = (settings.state_db_path or settings.data_dir / 'state.sqlite3').expanduser()
     if not state_path.is_absolute():
         state_path = PROJECT_ROOT / state_path
-    state_store = StateStore(state_path)
+    backup_path = settings.state_backup_path.expanduser() if settings.state_backup_path else state_path.with_suffix('.backup.sqlite3')
+    if not backup_path.is_absolute():
+        backup_path = PROJECT_ROOT / backup_path
+    state_store = StateStore(
+        state_path,
+        retention_days=settings.state_retention_days,
+        hourly_retention_days=settings.state_hourly_retention_days,
+    )
     app.state.state_store = state_store
     nginx_discovery = NginxDiscovery(settings.nginx_config_dir)
     discovered_logs = nginx_discovery.snapshot().access_logs if settings.nginx_enabled else ()
@@ -91,6 +98,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     sampler = SystemMetricsSampler(
         system_collector,
         interval_seconds=settings.system_sample_interval_seconds,
+        state_store=state_store,
+        persistence_interval_seconds=settings.host_persistence_interval_seconds,
+        backup_path=backup_path,
+        backup_interval_seconds=settings.state_backup_interval_seconds,
     )
     app.state.system_metrics_sampler = sampler
     top_processes_sampler = TopProcessesSampler(
@@ -102,6 +113,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         MysqlClient(settings),
         MysqlMetricsCollector(),
         MysqlProcessMonitor(settings.mysql_process_names),
+        state_store,
     )
     app.state.mysql_metrics_sampler = mysql_sampler
     sampler.start()

@@ -326,6 +326,7 @@ class ApplicationsEndpointsTests(unittest.TestCase):
             'SENTINEL_ALLOWED_HOSTS': 'localhost,127.0.0.1',
             'SENTINEL_APPS_CONFIG': str(apps_path),
             'SENTINEL_NGINX_ENABLED': 'false',
+            'SENTINEL_STATE_DB_PATH': str(root / 'state.sqlite3'),
         }
         self.enterContext(patch.dict(os.environ, environment, clear=True))
         settings = Settings(_env_file=None)
@@ -359,6 +360,10 @@ class ApplicationsEndpointsTests(unittest.TestCase):
             'endpoints', 'errors', 'recent_accesses',
         })
         self.assertIn('4xx', detail.json())
+        history = self.client.get('/api/overview/history', headers=self.headers)
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual(history.json()['retention_days'], 365)
+        self.assertIn('least_used_applications', history.json())
         missing = self.client.get('/api/applications/missing', headers=self.headers)
         self.assertEqual(missing.status_code, 404)
 

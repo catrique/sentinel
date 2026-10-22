@@ -89,9 +89,85 @@ class DurableNginxTests(unittest.TestCase):
 
     def test_remote_snapshot_is_durable_and_replay_cannot_rewind(self):
         host_id = 'remote-1'
-        self.store.put_remote_host(host_id, 'new', '2026-10-22T12:00:00+00:00', {'value': 2})
-        self.store.put_remote_host(host_id, 'old', '2026-10-22T11:00:00+00:00', {'value': 1})
-        self.assertEqual(StateStore(self.store.path).remote_hosts()[0]['payload']['value'], 2)
+        safe = {'observed_at': '2026-10-22T12:00:00+00:00',
+                'system': {'cpu_percent': 8},
+                'applications': [{'id': 'app', 'requests_today': 20,
+                                  'last_access_ip': '8.8.8.8', 'url': '/secret'}],
+                'mysql': {'status': 'online', 'query': 'SELECT secret'},
+                'recent_accesses': [{'ip': '8.8.8.8'}]}
+        self.store.put_remote_host(host_id, 'new', '2026-10-22T12:00:00+00:00', safe)
+        self.store.put_remote_host(host_id, 'old', '2026-10-22T11:00:00+00:00', safe)
+        persisted = StateStore(self.store.path).remote_hosts()[0]['payload']
+        serialized = json.dumps(persisted)
+        self.assertEqual(persisted['applications'][0]['requests_today'], 20)
+        self.assertNotIn('8.8.8.8', serialized)
+        self.assertNotIn('/secret', serialized)
+        self.assertNotIn('SELECT', serialized)
+
+    def test_hourly_and_daily_aggregates_and_host_metrics_survive_restart(self):
+        self.write()
+        self.repository().refresh()
+        self.store.record_metric('host', {'cpu_percent': 42}, datetime.now(timezone.utc))
+        reopened = StateStore(self.store.path)
+        connection = sqlite3.connect(self.store.path)
+        try:
+            hourly = connection.execute('SELECT SUM(raw_requests) FROM hourly_traffic').fetchone()[0]
+        finally:
+            connection.close()
+        self.assertEqual(hourly, 1)
+        self.assertEqual(reopened.metric_history('host', 'cpu_percent')[-1]['average'], 42)
+
+    def test_unknown_breaks_incident_continuity_and_online_closes_confirmed_outage(self):
+        app = 'availability-test'
+        self.store.record_availability(app, 'online')
+        self.store.record_availability(app, 'offline')
+        self.store.record_availability(app, 'unknown')
+        self.store.record_availability(app, 'online')
+        incident = self.store.incidents()[0]
+        self.assertIsNone(incident['duration_seconds'])
+        self.store.record_availability(app, 'offline')
+        self.store.record_availability(app, 'online')
+        self.assertIsNotNone(self.store.incidents()[0]['duration_seconds'])
+
+    def test_first_offline_observation_does_not_invent_outage_start(self):
+        self.store.record_availability('never-seen', 'offline')
+        self.assertEqual(self.store.incidents(), [])
+
+    def test_backup_is_consistent_and_reopenable(self):
+        self.write()
+        self.repository().refresh()
+        backup = self.store.backup_to(Path(self.directory) / 'backup.sqlite3')
+        reopened = StateStore(backup)
+        self.assertEqual(reopened.daily('example-app')[-1]['raw_requests'], 1)
+
+    def test_legacy_remote_payload_migration_purges_sensitive_fields(self):
+        legacy = Path(self.directory) / 'legacy.sqlite3'
+        connection = sqlite3.connect(legacy)
+        try:
+            connection.executescript('''
+                CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE log_checkpoints(path TEXT PRIMARY KEY, device INTEGER NOT NULL, inode INTEGER NOT NULL,
+                    offset INTEGER NOT NULL, marker BLOB NOT NULL, updated_at TEXT NOT NULL);
+                CREATE TABLE daily_traffic(application_id TEXT NOT NULL, day TEXT NOT NULL,
+                    raw_requests INTEGER NOT NULL DEFAULT 0, popularity_requests INTEGER NOT NULL DEFAULT 0,
+                    http_4xx INTEGER NOT NULL DEFAULT 0, http_5xx INTEGER NOT NULL DEFAULT 0,
+                    latency_total_ms REAL NOT NULL DEFAULT 0, latency_count INTEGER NOT NULL DEFAULT 0,
+                    last_access_at TEXT, PRIMARY KEY(application_id, day));
+                CREATE TABLE availability_events(id INTEGER PRIMARY KEY, application_id TEXT NOT NULL,
+                    status TEXT NOT NULL, observed_at TEXT NOT NULL);
+                CREATE INDEX availability_application_time ON availability_events(application_id, observed_at DESC);
+                CREATE TABLE remote_hosts(host_id TEXT PRIMARY KEY, hostname TEXT NOT NULL,
+                    observed_at TEXT NOT NULL, received_at TEXT NOT NULL, payload TEXT NOT NULL);
+                INSERT INTO remote_hosts VALUES ('h', 'host', '2026-10-22T12:00:00+00:00',
+                    '2026-10-22T12:00:00+00:00', '{"system":{"cpu_percent":2},"recent_accesses":[{"ip":"8.8.8.8"}]}');
+            ''')
+            connection.commit()
+        finally:
+            connection.close()
+        upgraded = StateStore(legacy)
+        serialized = json.dumps(upgraded.remote_hosts())
+        self.assertNotIn('8.8.8.8', serialized)
+        self.assertIn('cpu_percent', serialized)
 
     def test_sqlite_failure_retries_from_durable_checkpoint(self):
         reader = self.repository()
