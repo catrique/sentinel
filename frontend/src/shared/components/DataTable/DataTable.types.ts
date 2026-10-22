@@ -11,4 +11,6 @@ export interface DataTableProps<T> {
   rows: readonly T[];
   rowKey: (row: T) => string;
   caption: string;
+  rowClassName?: string;
+  onRowClick?: (row: T) => void;
 }

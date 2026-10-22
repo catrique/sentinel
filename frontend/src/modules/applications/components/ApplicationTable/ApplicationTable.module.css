@@ -1,19 +1,24 @@
-.name {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
+.clickableRow {
+  cursor: pointer;
+  transition: background 120ms ease;
 }
-.name small {
-  display: block;
-  color: var(--text-muted);
-  font-size: 10px;
-  font-weight: 400;
-  margin-top: 4px;
+.clickableRow:hover,
+.clickableRow:focus-visible {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  outline: none;
 }
-.name svg {
-  color: var(--text-muted);
-}
-.warning {
-  color: var(--warning);
-}
+.applicationCell { display: flex; align-items: flex-start; gap: 10px; min-width: 210px; }
+.applicationCell > svg { margin-top: 2px; flex: 0 0 auto; color: var(--accent); }
+.identity { display: block; min-width: 0; white-space: normal; }
+.identity strong { display: block; color: var(--text-primary); font-size: 12px; font-weight: 600; }
+.nameLink { display: inline-block; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); text-underline-offset: 3px; }
+.nameLink:hover strong { color: var(--accent); }
+.identity small { display: block; margin-top: 3px; color: var(--text-muted); font-size: 10px; line-height: 1.4; }
+.sources { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.sources span { border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; color: var(--text-muted); font-size: 8px; letter-spacing: .04em; }
+.details { display: inline-flex; align-items: center; gap: 5px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: 5px; padding: 6px 8px; background: color-mix(in srgb, var(--accent) 7%, transparent); color: var(--accent); cursor: pointer; white-space: nowrap; font: inherit; font-size: 10px; }
+.details:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.noDetails { display: inline-flex; gap: 5px; align-items: center; color: var(--text-muted); font-size: 10px; }
+.statusCell { display: grid; justify-items: start; gap: 4px; }
+.statusCell small { color: var(--text-muted); font-size: 9px; }
+.warning { color: var(--warning); }

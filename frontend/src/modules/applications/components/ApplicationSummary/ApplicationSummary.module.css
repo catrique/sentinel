@@ -10,3 +10,4 @@
   color: var(--text-secondary);
   margin-right: 4px;
 }
+.technical { color: var(--text-muted); font-size: 10px; }

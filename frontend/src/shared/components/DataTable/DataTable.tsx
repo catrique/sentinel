@@ -7,6 +7,8 @@ export function DataTable<T>({
   rows,
   rowKey,
   caption,
+  rowClassName,
+  onRowClick,
 }: DataTableProps<T>) {
   if (!rows.length)
     return (
@@ -39,7 +41,18 @@ export function DataTable<T>({
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={rowKey(row)}>
+            <tr
+              key={rowKey(row)}
+              className={rowClassName}
+              onClick={onRowClick ? (event) => {
+                if ((event.target as HTMLElement).closest('a, button, input, select')) return;
+                onRowClick(row);
+              } : undefined}
+              onKeyDown={onRowClick ? (event) => {
+                if (event.key === 'Enter' && event.target === event.currentTarget) onRowClick(row);
+              } : undefined}
+              tabIndex={onRowClick ? 0 : undefined}
+            >
               {columns.map((column) => (
                 <td
                   key={column.key}

@@ -24,3 +24,17 @@ test('zero traffic is real and missing telemetry sorts last in both directions',
   assert.deepEqual(filterSortApplications(items, '', 'all', 'popular').map((item) => item.id), ['used', 'zero', 'missing']);
   assert.deepEqual(filterSortApplications(items, '', 'all', 'least').map((item) => item.id), ['zero', 'used', 'missing']);
 });
+
+test('quick coverage filters distinguish runtime, HTTP and uncorrelated discoveries', () => {
+  const items = [
+    app('ready', { runtime_status: 'online', request_telemetry_status: 'active', type: 'application', correlation_state: 'fully_correlated' }),
+    app('no-http', { runtime_status: 'online', request_telemetry_status: 'unavailable', type: 'application', correlation_state: 'runtime_only' }),
+    app('route', { runtime_status: 'not_detected', request_telemetry_status: 'active', type: 'orphan_route', correlation_state: 'route_only' }),
+  ];
+  const ids = (filter) => filterSortApplications(items, '', 'all', 'popular', filter).map((item) => item.id);
+  assert.deepEqual(ids('with-http'), ['ready', 'route']);
+  assert.deepEqual(ids('without-http'), ['no-http']);
+  assert.deepEqual(ids('with-runtime'), ['ready', 'no-http']);
+  assert.deepEqual(ids('without-runtime'), ['route']);
+  assert.deepEqual(ids('uncorrelated'), ['no-http', 'route']);
+});

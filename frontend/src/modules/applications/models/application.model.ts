@@ -4,7 +4,11 @@ export type ApplicationStatus =
   | 'offline'
   | 'unknown'
   | 'not_monitored'
-  | 'unavailable';
+  | 'unavailable'
+  | 'partial';
+export type ApplicationType = 'application' | 'orphan_route' | 'static_pattern' | 'technical_pattern' | 'unknown';
+export type RuntimeState = ApplicationStatus | 'not_detected';
+export type MonitoringCoverageState = 'full' | 'runtime_only' | 'http_only' | 'partial' | 'unavailable' | 'not_monitored';
 export type TrafficStatus = 'active' | 'idle' | 'unavailable';
 export type RequestTelemetryStatus =
   | 'active'
@@ -21,12 +25,33 @@ export type ProcessStatus =
 export interface Application {
   id: string;
   name: string;
+  display_name?: string;
+  raw_name?: string;
+  type?: ApplicationType;
+  discovery_source?: string;
+  correlation_confidence?: number;
+  correlation_state?: string;
+  overall_status?: ApplicationStatus;
+  runtime_status: RuntimeState;
+  http_telemetry_status?: RequestTelemetryStatus;
+  monitoring_coverage?: {
+    state: MonitoringCoverageState;
+    runtime: boolean;
+    http_telemetry: boolean;
+    latency: boolean;
+    errors: boolean;
+    availability_history: boolean;
+  };
+  reasons?: Array<{ code: string; message: string }>;
+  short_reason?: string;
+  detailed_reason?: string;
+  host?: string | null;
+  base_route?: string | null;
   host_id?: string | null;
   domains?: string[];
   routes?: string[];
   sources?: string[];
   status: ApplicationStatus;
-  runtime_status: ApplicationStatus;
   traffic_status: TrafficStatus;
   request_telemetry_status: RequestTelemetryStatus;
   cpu_percent: number | null;
@@ -34,6 +59,10 @@ export interface Application {
   requests_today: number | null;
   requests_last_7_days?: number | null;
   popularity_requests_last_7_days?: number | null;
+  requests_7d?: number | null;
+  p95?: number | null;
+  errors_5xx?: number | null;
+  restarts?: number;
   daily_requests?: Array<{ day: string; raw_requests: number; popularity_requests: number; http_4xx: number; http_5xx: number }>;
   requests_last_hour: number | null;
   unique_ips_today: number | null;
@@ -98,6 +127,7 @@ export interface ApplicationRecentAccess {
 }
 
 export interface ApplicationDetail extends Application {
+  sections?: Record<string, ApplicationSection>;
   availability_events?: Array<{ status: string; observed_at: string }>;
   process_manager: string | null;
   processes: ApplicationProcess[];
@@ -145,4 +175,11 @@ export interface ApplicationDetail extends Application {
   endpoints: Endpoint[];
   slowest_endpoints: Endpoint[];
   top_errors: ApplicationError[];
+}
+
+export interface ApplicationSection {
+  available: boolean;
+  reason_code: string | null;
+  reason_message: string | null;
+  data: unknown;
 }
