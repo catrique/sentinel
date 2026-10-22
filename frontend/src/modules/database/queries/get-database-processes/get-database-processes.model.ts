@@ -1,4 +1,4 @@
-import type { DatabaseSectionStatus } from '../get-database-schemas/get-database-schemas.model';
+type DatabaseSectionStatus = 'available' | 'unavailable' | 'disabled';
 
 export interface DatabaseProcessItem {
   id: number;

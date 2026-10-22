@@ -17,12 +17,27 @@ import { useNetworkInterfaces } from '../../hooks/use-network-interfaces';
 import { useServerOverview } from '../../hooks/use-server-overview';
 import { useTopProcesses } from '../../hooks/use-top-processes';
 import styles from './ServerPage.module.css';
+import { useHostContext } from '../../../../core/hosts/HostContext';
+import { MetricGrid } from '../../../../shared/components/MetricGrid/MetricGrid';
+import { formatPercentage } from '../../../../shared/formatters/format-percentage';
 
 export function ServerPage() {
   const { overview, networkHistory, error: overviewError } = useServerOverview();
   const { processes, error: processesError } = useTopProcesses(10);
   const { filesystems, error: filesystemsError } = useFilesystems();
   const { interfaces, error: interfacesError } = useNetworkInterfaces();
+  const { selected, snapshot, error: hostError } = useHostContext();
+
+  if (selected?.mode === 'agent') {
+    if (!snapshot) return <PageContainer title='Servidor' description='Recursos do host remoto.'>{hostError ? <EmptyState title='Host indisponível' description={hostError} /> : <LoadingState message='Aguardando snapshot do agente…' />}</PageContainer>;
+    return <PageContainer title='Servidor' description={`Recursos reportados por ${snapshot.hostname}.`}>
+      <MetricGrid metrics={[
+        { label: 'CPU', value: formatPercentage(snapshot.system.cpu_percent), description: 'Amostra mais recente do agente' },
+        { label: 'RAM', value: formatPercentage(snapshot.system.memory_percent), description: 'Percentual reportado pelo agente' },
+      ]} />
+      <EmptyState title='Snapshot remoto resumido' description='Armazenamento, swap, rede e processos não são enviados pelo contrato atual do agente.' />
+    </PageContainer>;
+  }
 
   if (!overview) {
     return (
@@ -62,22 +77,20 @@ export function ServerPage() {
     >
       {overviewError && <p className={styles.error}>{overviewError}</p>}
       <ServerIdentity overview={overview} />
-      <CpuCoreUsage cpu={overview.cpu} />
       <div className={styles.memory}>
         <MemoryDetails memory={overview.memory} />
         <SwapUsage swap={overview.swap} />
       </div>
       <div className={styles.details}>
-        <LoadAverage
-          load={overview.load}
-          logicalCores={overview.cpu.logical_cores}
-        />
         <NetworkMetrics network={overview.network} history={networkHistory} />
       </div>
-      <NetworkInterfaceList interfaces={interfaces} error={interfacesError} />
       <FilesystemList filesystems={filesystems} error={filesystemsError} />
-      <DiskIO diskIO={overview.disk_io} />
       <ProcessTable processes={processes} error={processesError} />
+      <details className={styles.advanced}><summary>Informações avançadas do host</summary>
+        <CpuCoreUsage cpu={overview.cpu} />
+        <div className={styles.details}><LoadAverage load={overview.load} logicalCores={overview.cpu.logical_cores} /><DiskIO diskIO={overview.disk_io} /></div>
+        <NetworkInterfaceList interfaces={interfaces} error={interfacesError} />
+      </details>
     </PageContainer>
   );
 }

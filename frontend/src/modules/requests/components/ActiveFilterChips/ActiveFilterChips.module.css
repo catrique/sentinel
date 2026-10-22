@@ -1,5 +1,0 @@
-.chips { display: flex; flex: 1 1 240px; flex-wrap: wrap; gap: 7px; min-width: 0; margin: 0; padding: 0; list-style: none; }
-.chips li { min-width: 0; max-width: 100%; }
-.chips li button { min-height: 28px; max-width: 100%; padding: 4px 8px; background: var(--surface-elevated); color: var(--text-secondary); font-size: 10px; }
-.chips span { max-width: 270px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chips svg { flex-shrink: 0; }

@@ -2,6 +2,7 @@ export type ApplicationStatus =
   | 'online'
   | 'degraded'
   | 'offline'
+  | 'unknown'
   | 'not_monitored'
   | 'unavailable';
 export type TrafficStatus = 'active' | 'idle' | 'unavailable';
@@ -20,6 +21,10 @@ export type ProcessStatus =
 export interface Application {
   id: string;
   name: string;
+  host_id?: string | null;
+  domains?: string[];
+  routes?: string[];
+  sources?: string[];
   status: ApplicationStatus;
   runtime_status: ApplicationStatus;
   traffic_status: TrafficStatus;
@@ -27,6 +32,9 @@ export interface Application {
   cpu_percent: number | null;
   memory_bytes: number | null;
   requests_today: number | null;
+  requests_last_7_days?: number | null;
+  popularity_requests_last_7_days?: number | null;
+  daily_requests?: Array<{ day: string; raw_requests: number; popularity_requests: number; http_4xx: number; http_5xx: number }>;
   requests_last_hour: number | null;
   unique_ips_today: number | null;
   average_ms: number | null;
@@ -90,6 +98,7 @@ export interface ApplicationRecentAccess {
 }
 
 export interface ApplicationDetail extends Application {
+  availability_events?: Array<{ status: string; observed_at: string }>;
   process_manager: string | null;
   processes: ApplicationProcess[];
   uptime_seconds: number | null;

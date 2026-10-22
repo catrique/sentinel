@@ -6,6 +6,7 @@ import { LoadingState } from '../../../../shared/components/LoadingState/Loading
 import { MetricGrid } from '../../../../shared/components/MetricGrid/MetricGrid';
 import { PageContainer } from '../../../../shared/components/PageContainer/PageContainer';
 import { Panel } from '../../../../shared/components/Panel/Panel';
+import { TimeSeriesChart } from '../../../../shared/components/TimeSeriesChart/TimeSeriesChart';
 import { formatMs, formatNumber, formatPercent } from '../../../../shared/utils/format';
 import { ApplicationErrorsTable } from '../../components/ApplicationErrorsTable/ApplicationErrorsTable';
 import { ApplicationRecentAccessTable } from '../../components/ApplicationRecentAccessTable/ApplicationRecentAccessTable';
@@ -73,6 +74,12 @@ export function ApplicationDetailsPage() {
           { label: 'Restarts', value: formatNumber(app.restart_count), description: 'Total dos processos configurados' },
         ]}
       />
+      {app.daily_requests?.some((item) => item.popularity_requests > 0) && <Panel title='Utilização · últimos 7 dias' description='Requisições públicas observadas por dia.'>
+        <TimeSeriesChart points={app.daily_requests.filter((item) => item.popularity_requests !== null).map((item) => ({ label: item.day, value: item.popularity_requests }))} label='Requisições' unit='requests' />
+      </Panel>}
+      {app.availability_events?.length ? <Panel title='Histórico de disponibilidade' description='Transições de estado observadas pelo Sentinel.'>
+        <ol className={styles.events}>{app.availability_events.slice(-12).reverse().map((event, index) => <li key={`${event.observed_at}-${index}`}><strong>{event.status}</strong><time dateTime={event.observed_at}>{formatOptionalDate(event.observed_at)}</time></li>)}</ol>
+      </Panel> : null}
       <Panel title='Informações' description='Runtime e publicação da aplicação'>
         <DetailList
           items={[
@@ -123,7 +130,7 @@ export function ApplicationDetailsPage() {
         {app.processes.length ? (
           <ProcessTable processes={app.processes} />
         ) : (
-          <EmptyState title='Runtime não monitorado' description='Esta aplicação não possui processos configurados no apps.yml.' />
+          <EmptyState title='Runtime indisponível' description='Nenhum processo associado foi identificado nesta amostra.' />
         )}
       </Panel>
       <Panel title='Latência' description='Requests de hoje, calculados pelo módulo HTTP'>

@@ -62,7 +62,7 @@ export function ProcessTable({
           <h2 id='processes-title'>Processos</h2>
           <p>Maiores consumidores de CPU e memória</p>
         </div>
-        <span>Atualização a cada 10 s</span>
+        <span>Atualização a cada 15 s</span>
       </header>
       {error && <p className={styles.error}>{error}</p>}
       {processes === null ? (

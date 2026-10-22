@@ -18,19 +18,19 @@ import styles from './ApplicationTable.module.css';
 
 const telemetryTitle = 'Telemetria HTTP indisponível';
 
-const columns: TableColumn<Application>[] = [
+const columns = (detailsAvailable: boolean): TableColumn<Application>[] => [
   {
     key: 'name',
-    label: 'Sistema',
-    render: (app) => (
+    label: 'Aplicação',
+    render: (app) => detailsAvailable ? (
       <Link className={styles.name} to={`/applications/${app.id}`}>
         <span>
           {app.name}
-          <small>{app.runtime_status === 'not_monitored' ? 'Sem runtime configurado' : 'Monitoramento em tempo real'}</small>
+          <small>{app.runtime_status === 'unknown' ? 'Runtime desconhecido' : app.request_telemetry_status !== 'active' ? 'Coleta HTTP indisponível' : app.requests_today === 0 ? 'Sem requisições hoje' : app.domains?.[0] ?? 'Monitoramento ativo'}</small>
         </span>
         <ArrowUpRight size={13} aria-hidden='true' />
       </Link>
-    ),
+    ) : <span className={styles.name}><span>{app.name}<small>Detalhes remotos indisponíveis</small></span></span>,
   },
   {
     key: 'status',
@@ -54,10 +54,16 @@ const columns: TableColumn<Application>[] = [
     label: 'Requests hoje',
     numeric: true,
     render: (app) => (
-      <span title={app.request_telemetry_status === 'active' ? undefined : telemetryTitle}>
+      <span title={app.request_telemetry_status !== 'active' ? telemetryTitle : app.requests_today === 0 ? 'Coleta ativa; sem requisições no período' : undefined}>
         {formatNumber(app.requests_today)}
       </span>
     ),
+  },
+  {
+    key: 'popular',
+    label: 'Uso em 7 dias',
+    numeric: true,
+    render: (app) => formatNumber(app.popularity_requests_last_7_days ?? null),
   },
   {
     key: 'p95',
@@ -73,11 +79,11 @@ const columns: TableColumn<Application>[] = [
   },
   {
     key: 'errors',
-    label: 'Erros',
+    label: 'Erros 5xx',
     numeric: true,
     render: (app) => (
       <span title={app.request_telemetry_status === 'active' ? undefined : telemetryTitle}>
-        {formatPercent(app.error_rate_percent)}
+        {formatNumber(app['5xx'])}
       </span>
     ),
   },
@@ -85,7 +91,7 @@ const columns: TableColumn<Application>[] = [
     key: 'restarts',
     label: 'Restarts',
     numeric: true,
-    render: (app) => formatNumber(app.restart_count),
+    render: (app) => <span className={app.restart_count > 0 ? styles.warning : undefined} title={app.restart_count > 0 ? 'Reinícios observados pelo runtime' : undefined}>{formatNumber(app.restart_count)}</span>,
   },
   {
     key: 'last',
@@ -105,27 +111,20 @@ const columns: TableColumn<Application>[] = [
       </time>
     ),
   },
-  {
-    key: 'last-ip',
-    label: 'Último IP',
-    render: (app) => (
-      <code title={app.last_access_ip ?? undefined}>
-        {app.last_access_ip ?? '—'}
-      </code>
-    ),
-  },
 ];
 export function ApplicationTable({
   applications,
+  detailsAvailable = true,
 }: {
   applications: readonly Application[];
+  detailsAvailable?: boolean;
 }) {
   return (
     <DataTable
-      columns={columns}
+      columns={columns(detailsAvailable)}
       rows={applications}
       rowKey={(app) => app.id}
-      caption='Sistemas configurados no servidor'
+      caption='Aplicações descobertas no servidor'
     />
   );
 }

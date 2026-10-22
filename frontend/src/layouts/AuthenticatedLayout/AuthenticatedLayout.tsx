@@ -4,6 +4,7 @@ import { Sidebar } from '../../shared/components/Sidebar/Sidebar';
 import { Topbar } from '../../shared/components/Topbar/Topbar';
 import { pageTitle } from '../../shared/navigation/navigation';
 import styles from './AuthenticatedLayout.module.css';
+import { HostProvider } from '../../core/hosts/HostContext';
 
 export function AuthenticatedLayout({
   onLogout,
@@ -58,14 +59,16 @@ export function AuthenticatedLayout({
         />
       )}
       <div className={styles.body}>
-        <Topbar
-          title={title}
-          onMenu={() => setMenuOpen((open) => !open)}
-          menuOpen={menuOpen}
-        />
-        <main id='main-content' ref={mainRef} tabIndex={-1}>
-          <Outlet />
-        </main>
+        <HostProvider>
+          <Topbar
+            title={title}
+            onMenu={() => setMenuOpen((open) => !open)}
+            menuOpen={menuOpen}
+          />
+          <main id='main-content' ref={mainRef} tabIndex={-1}>
+            <Outlet />
+          </main>
+        </HostProvider>
       </div>
     </div>
   );

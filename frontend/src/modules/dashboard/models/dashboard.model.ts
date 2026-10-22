@@ -7,6 +7,3 @@ export interface OverviewSummary {
   description: string;
   rows: { label: string; value: string; tone: StatusTone }[];
 }
-export interface DashboardSnapshot {
-  summaries: OverviewSummary[];
-}

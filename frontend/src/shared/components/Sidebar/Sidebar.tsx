@@ -65,8 +65,8 @@ export function Sidebar({ open, onClose, onLogout, apiMessage }: SidebarProps) {
       </nav>
       <footer className={styles.footer}>
         <div className={styles.api} title={apiMessage}>
-          <span>API Sentinel</span>
-          <StatusBadge tone='success'>Online</StatusBadge>
+          <span>Acesso ao Sentinel</span>
+          <StatusBadge tone='success'>Sessão ativa</StatusBadge>
         </div>
         <p className={styles.checked}>Conexão validada nesta sessão</p>
         <button className={styles.logout} onClick={onLogout}>

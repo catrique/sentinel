@@ -5,10 +5,7 @@ import { useSession } from '../../modules/auth/hooks/use-session';
 import { DashboardPage } from '../../modules/dashboard/pages/DashboardPage/DashboardPage';
 import { ApplicationsPage } from '../../modules/applications/pages/ApplicationsPage/ApplicationsPage';
 import { ApplicationDetailsPage } from '../../modules/applications/pages/ApplicationDetailsPage/ApplicationDetailsPage';
-import { RequestsPage } from '../../modules/requests/pages/RequestsPage/RequestsPage';
 import { DatabasePage } from '../../modules/database/pages/DatabasePage/DatabasePage';
-import { SecurityPage } from '../../modules/security/pages/SecurityPage/SecurityPage';
-import { SettingsPage } from '../../modules/settings/pages/SettingsPage/SettingsPage';
 import { ServerPage } from '../../modules/server/pages/ServerPage/ServerPage';
 import { LoadingState } from '../../shared/components/LoadingState/LoadingState';
 import { EmptyState } from '../../shared/components/EmptyState/EmptyState';
@@ -73,11 +70,11 @@ export default function App() {
           path='applications/:applicationId'
           element={<ApplicationDetailsPage />}
         />
-        <Route path='requests' element={<RequestsPage />} />
         <Route path='database' element={<DatabasePage />} />
         <Route path='server' element={<ServerPage />} />
-        <Route path='security' element={<SecurityPage />} />
-        <Route path='settings' element={<SettingsPage />} />
+        <Route path='requests' element={<Navigate to='/applications' replace />} />
+        <Route path='security' element={<Navigate to='/' replace />} />
+        <Route path='settings' element={<Navigate to='/' replace />} />
         <Route path='*' element={<Navigate to='/' replace />} />
       </Route>
     </Routes>

@@ -16,6 +16,7 @@
   background: color-mix(in srgb, var(--warning) 6%, transparent);
   font-size: 11px;
 }
+.advanced{padding:14px 16px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}.advanced summary{cursor:pointer;color:var(--text-secondary);font-size:12px;font-weight:550}.advanced[open]{display:grid;gap:16px}.advanced .details{margin-top:0}
 @media (max-width: 900px) {
   .details,
   .memory {

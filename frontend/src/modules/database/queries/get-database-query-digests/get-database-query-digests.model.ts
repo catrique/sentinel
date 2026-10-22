@@ -1,9 +1,12 @@
-import type { DatabaseSectionStatus } from '../get-database-schemas/get-database-schemas.model';
+type DatabaseSectionStatus = 'available' | 'unavailable' | 'disabled';
 
 export interface DatabaseQueryDigestItem {
   schema: string | null;
   digest: string | null;
   query: string;
+  statement_type: string;
+  transactional: boolean;
+  high_cost: boolean;
   executions: number;
   timing: { total_ms: number | null; average_ms: number | null; max_ms: number | null };
   rows: { examined: number | null; sent: number | null };
@@ -11,14 +14,15 @@ export interface DatabaseQueryDigestItem {
   warnings: number | null;
   first_seen: string | null;
   last_seen: string | null;
-  referenced_tables: string[];
-  referenced_columns: string[];
 }
 
 export interface DatabaseQueryDigests {
   status: DatabaseSectionStatus;
   message: string;
+  sampled_at: string | null;
   items: DatabaseQueryDigestItem[];
+  transactional_items: DatabaseQueryDigestItem[];
+  coverage_limited: boolean;
   page: number;
   page_size: number;
   total: number;
@@ -33,6 +37,4 @@ export interface DatabaseQueryDigestParameters {
   page?: number;
   pageSize?: number;
   errorsOnly?: boolean;
-  table?: string;
-  column?: string;
 }

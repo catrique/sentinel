@@ -1,6 +1,7 @@
 import { Menu, Server } from 'lucide-react';
-import { platformMock } from '../../../environments/platform.mock';
+import { useServerOverview } from '../../../modules/server/hooks/use-server-overview';
 import { StatusBadge } from '../StatusBadge/StatusBadge';
+import { useHostContext } from '../../../core/hosts/HostContext';
 import styles from './Topbar.module.css';
 
 export function Topbar({
@@ -12,6 +13,8 @@ export function Topbar({
   onMenu: () => void;
   menuOpen: boolean;
 }) {
+  const { overview, error } = useServerOverview();
+  const { hosts, selected, selectHost } = useHostContext();
   return (
     <header className={styles.bar}>
       <div className={styles.breadcrumb}>
@@ -29,15 +32,23 @@ export function Topbar({
         <strong>{title}</strong>
       </div>
       <div className={styles.context}>
-        <span className={styles.node} title='Nome demonstrativo do nó'>
-          <Server size={13} aria-hidden='true' />
-          {platformMock.nodeName}
-        </span>
-        <span className={styles.environment} title='Ambiente demonstrativo'>
-          {platformMock.environment}
-          <small>prévia</small>
-        </span>
-        <StatusBadge tone='success'>Sistema operacional</StatusBadge>
+        {hosts.length > 1 ? (
+          <label className={styles.hostSelect}>
+            <Server size={13} aria-hidden='true' />
+            <span className={styles.srOnly}>Servidor monitorado</span>
+            <select value={selected?.id ?? ''} onChange={(event) => selectHost(event.target.value)}>
+              {hosts.map((host) => <option value={host.id} key={host.id}>{host.hostname}</option>)}
+            </select>
+          </label>
+        ) : (
+          <span className={styles.node} title='Host monitorado'>
+            <Server size={13} aria-hidden='true' />
+            {selected?.hostname ?? overview?.hostname ?? 'Host desconhecido'}
+          </span>
+        )}
+        {selected?.mode !== 'agent' && <StatusBadge tone={overview && !error ? 'success' : 'neutral'}>
+          {overview && !error ? 'Coleta ativa' : 'Coleta indisponível'}
+        </StatusBadge>}
       </div>
     </header>
   );

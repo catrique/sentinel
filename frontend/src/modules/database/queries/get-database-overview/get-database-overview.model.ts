@@ -1,4 +1,4 @@
-export type DatabaseStatus = 'online' | 'offline' | 'unavailable' | 'disabled';
+export type DatabaseStatus = 'online' | 'degraded' | 'offline' | 'unavailable' | 'disabled';
 
 export interface DatabaseOverview {
   status: DatabaseStatus;
@@ -24,13 +24,6 @@ export interface DatabaseOverview {
     received_bytes_per_second: number | null;
     sent_bytes_per_second: number | null;
   };
-  buffer_pool: {
-    total_bytes: number | null;
-    data_bytes: number | null;
-    dirty_bytes: number | null;
-    free_bytes: number | null;
-    usage_percent: number | null;
-  };
   process: {
     pid: number;
     name: string;
@@ -38,11 +31,7 @@ export interface DatabaseOverview {
     memory_bytes: number | null;
   } | null;
   capabilities: {
-    catalog_visibility: boolean;
     processlist: boolean;
     statement_digest: boolean;
-    table_io_stats: boolean;
-    column_metadata: boolean;
-    index_metadata: boolean;
   };
 }

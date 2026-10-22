@@ -51,6 +51,12 @@
   background: color-mix(in srgb, var(--warning) 6%, transparent);
   font-size: 11px;
 }
+.tableScroll { overflow-x: auto; max-width: 100%; }
+.table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.table th, .table td { padding: 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.table code { display: block; max-width: 520px; overflow-wrap: anywhere; }
+.cost { color: var(--warning); }
+.sortControls{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}.sortControls button{padding:8px 11px;border:1px solid var(--border);border-radius:6px;background:var(--background);color:var(--text-secondary);font-size:11px;cursor:pointer}.sortControls .selected{border-color:var(--accent);color:var(--accent)}.updated{color:var(--text-muted);font-size:10px}.table th{white-space:nowrap}
 @media (max-width: 1000px) {
   .charts { grid-template-columns: 1fr; }
 }

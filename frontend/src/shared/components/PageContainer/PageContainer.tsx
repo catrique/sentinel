@@ -1,4 +1,3 @@
-import { Clock3 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import styles from './PageContainer.module.css';
 
@@ -18,8 +17,8 @@ export function PageContainer({
   children,
   action,
   footer = {
-    primary: 'Dados demonstrativos · coletores ainda não conectados',
-    secondary: 'Sentinel / Prévia visual',
+    primary: 'Métricas das fontes disponíveis no host',
+    secondary: 'Sentinel 2.0',
   },
 }: PageContainerProps) {
   return (
@@ -30,13 +29,7 @@ export function PageContainer({
           <h1>{title}</h1>
           <p className={styles.description}>{description}</p>
         </div>
-        <div className={styles.action}>
-          {action ?? (
-            <span className={styles.period}>
-              <Clock3 size={14} /> Últimas 24 horas
-            </span>
-          )}
-        </div>
+        {action && <div className={styles.action}>{action}</div>}
       </header>
       <div className={styles.content}>{children}</div>
       <footer className={styles.footer}>
