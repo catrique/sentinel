@@ -41,7 +41,7 @@ Sirva `frontend/dist/` em `/sentinel/` com suporte a fallback SPA. Configure o p
 
 **Aplicações:** Sentinel tenta descobrir PM2, Docker, systemd e rotas Nginx. Execute Sentinel como usuário que consegue consultar os runtimes necessários. Associação manual em `apps.yml` é opcional e serve apenas para casos ambíguos.
 
-**Nginx e tráfego HTTP:** inclua o formato de log em [deploy/nginx-sentinel.conf.example](deploy/nginx-sentinel.conf.example) no contexto `http {}` e use este access log nos blocos `server {}` relevantes:
+**Nginx e tráfego HTTP:** Sentinel lê fontes `access_log` declaradas nos arquivos incluídos pela configuração ativa do Nginx. Suporta JSONL com os campos do exemplo e logs combined convencionais. O formato JSONL recomendado em [deploy/nginx-sentinel.conf.example](deploy/nginx-sentinel.conf.example) inclui host e latência, necessários para associar com segurança virtual hosts semelhantes e calcular tempos de resposta. Se optar por ele, inclua o formato no contexto `http {}` e use este access log nos blocos `server {}` relevantes:
 
 ```nginx
 access_log /var/log/nginx/sentinel-access.log sentinel_json;
@@ -53,7 +53,7 @@ Valide e recarregue Nginx. Conceda ao usuário Sentinel somente leitura no arqui
 
 ## Monitorar outro servidor
 
-Instale Sentinel Agent no servidor monitorado. Configure `SENTINEL_CENTRAL_URL` com URL HTTPS da Central e use o mesmo `SENTINEL_AGENT_TOKEN` em ambos, com pelo menos 32 caracteres aleatórios. O Agent envia snapshots por conexão de saída; não abre porta de entrada.
+Instale Sentinel Agent no servidor monitorado. Configure `SENTINEL_CENTRAL_URL` com URL HTTPS da Central e `SENTINEL_AGENT_TOKEN` com uma credencial aleatória exclusiva de pelo menos 32 caracteres. Obtenha o `host_id` estável do agente pelo endpoint local autenticado `/api/hosts` e configure na Central `SENTINEL_AGENT_TOKENS` como JSON, por exemplo `{"host-id-do-agente":"credencial-exclusiva"}`. A Central vincula cada credencial ao `host_id` declarado; credenciais compartilhadas não são aceitas. O Agent envia snapshots por conexão de saída; não abre porta de entrada.
 
 ```sh
 (cd backend && .venv/bin/python -m app.agent)

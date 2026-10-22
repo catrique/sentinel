@@ -119,6 +119,24 @@ class NginxJsonLogParserTests(unittest.TestCase):
         self.assertIsNone(self.parser.parse('{not-json'))
         self.assertEqual(self.parser.invalid_lines, 1)
 
+    def test_documented_nginx_field_names_are_accepted(self) -> None:
+        parsed = self.parser.parse(log_line(timestamp='2026-10-22T10:00:00-03:00', method='GET')
+                                   .replace('"timestamp"', '"time"')
+                                   .replace('"method"', '"request_method"'))
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed.timestamp.isoformat(), '2026-10-22T13:00:00+00:00')
+        self.assertEqual(parsed.method, 'GET')
+
+    def test_conventional_combined_log_has_no_invented_latency(self) -> None:
+        parsed = self.parser.parse('192.0.2.10 - - [22/Oct/2026:10:00:00 -0300] '
+                                   '"GET /example-app/items/1?secret=hidden HTTP/1.1" 200 42 "-" "agent"')
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed.uri, '/example-app/items/1')
+        self.assertIsNone(parsed.request_time)
+        self.assertIsNone(RequestStatistics.latency((parsed,))['average_ms'])
+
     def test_missing_upstream_values_become_none(self) -> None:
         parsed = self.parser.parse(
             log_line(
@@ -193,6 +211,8 @@ class NginxConfigurationExampleTests(unittest.TestCase):
         parsed = json.loads(template)
         self.assertEqual(parsed['status'], 200)
         self.assertEqual(parsed['request_time'], 0.125)
+        event_from_example = NginxJsonLogParser().parse(json.dumps(parsed))
+        self.assertIsNotNone(event_from_example)
         self.assertIn(
             'access_log /var/log/nginx/sentinel-access.log sentinel_json;',
             config,
@@ -205,6 +225,13 @@ class NginxConfigurationExampleTests(unittest.TestCase):
             '$http_user_agent',
         ):
             self.assertNotIn(forbidden, config)
+
+
+class ApplicationMatcherBoundaryTests(unittest.TestCase):
+    def test_similar_paths_do_not_cross_match(self) -> None:
+        matched = matcher()
+        self.assertEqual(matched.match('/example-app/items').application_id, 'example-app')
+        self.assertIsNone(matched.match('/example-application/items').application_id)
 
 
 class RequestPathNormalizerTests(unittest.TestCase):

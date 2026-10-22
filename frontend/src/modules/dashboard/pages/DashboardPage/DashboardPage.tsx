@@ -63,6 +63,8 @@ export function DashboardPage() {
   const mysqlStatus = mysql?.status ?? 'unavailable';
   const cpu = remote ? snapshot?.system.cpu_percent : overview?.cpu.percent;
   const memory = remote ? snapshot?.system.memory_percent : overview?.memory.percent;
+  const hasHttpHistory = !remote && Boolean(history?.requests.length);
+  const hasHttpRanking = !remote && Boolean(history?.application_ranking.length);
 
   return (
     <PageContainer title='Visão Geral' description={`Saúde e atividade${selected ? ` de ${selected.hostname}` : ' do host monitorado'}.`}>
@@ -81,18 +83,19 @@ export function DashboardPage() {
             { label: 'Aplicações ativas', value: `${online}`, description: `${offline} offline ou degradadas` },
           ]} />
           {historyError && <p className={styles.error}>{historyError}</p>}
-          <Panel title='Tendência de requisições' description={`Agregados diários · retenção ${history?.retention_days ?? 365} dias`}>
+          {!hasHttpHistory && !hasHttpRanking && <p className={styles.notice}>Telemetria HTTP sem dados válidos. Estado da fonte: {remote ? 'histórico remoto indisponível' : diagnostics?.collectors.nginx_log?.state ?? history?.requests_state ?? 'aguardando diagnóstico'}. Consulte a Visão Técnica para investigar a coleta.</p>}
+          {hasHttpHistory && <Panel title='Tendência de requisições' description={`Agregados diários · retenção ${history?.retention_days ?? 365} dias`}>
             {remote ? <EmptyState title='Histórico remoto indisponível' description='Agente ainda envia apenas snapshot atual; Central não persiste histórico remoto.' /> : history?.requests.length ? <div className={styles.trend}>{history.requests.slice(-14).map((day) => {
               const max = Math.max(1, ...history.requests.map((item) => item.requests));
               return <div className={styles.trendDay} key={day.day} title={`${day.day}: ${day.requests} requisições`}><div className={styles.bar} style={{ height: `${Math.max(3, day.requests / max * 100)}%` }} /><span>{day.day.slice(8)}</span></div>;
             })}</div> : <EmptyState title='Histórico ainda não disponível' description='Os agregados aparecem após as primeiras coletas.' />}
-          </Panel>
-          <Panel title='Aplicações mais utilizadas' description='Ranking dos últimos 30 dias, sem health checks e tráfego interno'>
+          </Panel>}
+          {hasHttpRanking && <Panel title='Aplicações mais utilizadas' description='Ranking dos últimos 30 dias, sem health checks e tráfego interno'>
             {history?.application_ranking.length ? <div className={styles.ranking}>{history.application_ranking.slice(0, 5).map((app) => <Link to={`/applications/${app.application_id}`} key={app.application_id}><span>{app.display_name}</span><strong>{app.requests.toLocaleString('pt-BR')} req.</strong></Link>)}</div> : <EmptyState title='Ranking sem dados' description='Telemetria HTTP agregada ainda não disponível.' />}
-          </Panel>
-          <Panel title='Aplicações menos utilizadas' description='Menores volumes entre aplicações com requisições observadas'>
+          </Panel>}
+          {hasHttpRanking && <Panel title='Aplicações menos utilizadas' description='Menores volumes entre aplicações com requisições observadas'>
             {history?.least_used_applications.length ? <div className={styles.ranking}>{history.least_used_applications.map((app) => <Link to={`/applications/${app.application_id}`} key={app.application_id}><span>{app.display_name}</span><strong>{app.requests.toLocaleString('pt-BR')} req.</strong></Link>)}</div> : <EmptyState title='Ranking sem dados' description='Não há volumes HTTP observados para ordenar.' />}
-          </Panel>
+          </Panel>}
           <div className={styles.links}><Link to='/applications'>Investigar aplicações</Link><Link to='/database'>Abrir Top 10 SQL</Link></div>
         </>}
         {mode === 'technical' && <>
@@ -113,6 +116,7 @@ export function DashboardPage() {
           })}</div> : diagnostics ? <div className={styles.collectors}>{Object.entries(diagnostics.collectors).map(([key, collector]) => <div className={styles.collector} key={key}>
             <span className={`${styles.dot} ${collector.state === 'available' || collector.state === 'online' ? styles.good : collector.state === 'disabled' ? styles.muted : styles.bad}`} />
             <span>{labels[key] ?? key}</span><strong>{collector.state}</strong>
+            {key === 'nginx_log' && collector.sources?.map((source) => <small key={source.id ?? source.state}>Fonte {source.id ?? 'não configurada'}: {source.state} · {source.processed_events} eventos · {source.rejected_events} rejeitados · {source.uncorrelated_events} sem aplicação</small>)}
           </div>)}</div> : <EmptyState title='Diagnóstico indisponível' description={diagnosticsError ?? 'Aguardando primeira coleta.'} />}
         </Panel>
         <Panel title='Tendências do host' description='Médias e picos diários persistidos.'>

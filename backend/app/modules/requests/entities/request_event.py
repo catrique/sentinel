@@ -14,7 +14,7 @@ class RequestEvent:
     status: int
     request_length: int
     body_bytes_sent: int
-    request_time: float
+    request_time: float | None
     upstream_connect_time: float | None
     upstream_header_time: float | None
     upstream_response_time: float | None
@@ -24,3 +24,4 @@ class RequestEvent:
     application_id: str | None = None
     application_name: str = 'Não identificado'
     normalized_path: str = ''
+    use_for_popularity: bool = True

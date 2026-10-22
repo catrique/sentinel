@@ -29,7 +29,7 @@ function groupFor(item: DatabaseQueryDigestItem): Exclude<QueryGroup, 'all'> | '
 function sourceLabel(item: DatabaseQueryDigestItem): { label: string; tone: 'success' | 'warning' | 'neutral' } {
   if (item.source_application && item.source_confidence === 'high') return { label: `Confirmada · ${item.source_application}`, tone: 'success' };
   if (item.source_application && ['medium', 'low'].includes(item.source_confidence)) return { label: `Provável · ${item.source_application}`, tone: 'warning' };
-  if (item.origin === 'sentinel') return { label: 'Confirmada · Sentinel', tone: 'success' };
+  if (item.origin === 'sentinel') return { label: 'Provável · Sentinel', tone: 'warning' };
   return { label: 'Não identificada', tone: 'neutral' };
 }
 
@@ -141,7 +141,7 @@ export function DatabasePage() {
     {selectedQuery && detail && <div className={styles.modalBackdrop} role='presentation' onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedQuery(null); }}>
       <section className={styles.queryDetail} role='dialog' aria-modal='true' aria-labelledby='query-detail-title'>
         <header><div><h2 id='query-detail-title'>{detail.statement_type} · detalhe SQL</h2><p>{detailMessage}</p></div><button type='button' onClick={() => setSelectedQuery(null)} aria-label='Fechar detalhes'>Fechar</button></header>
-        <div className={styles.detailBadges}><StatusBadge tone={sourceLabel(detail).tone}>{sourceLabel(detail).label}</StatusBadge><StatusBadge tone={detail.origin === 'sentinel' ? 'info' : 'neutral'}>{detail.origin === 'sentinel' ? 'Consulta do Sentinel' : groupFor(detail) === 'administrative' ? 'Administrativa' : 'Origem não identificada'}</StatusBadge></div>
+        <div className={styles.detailBadges}><StatusBadge tone={sourceLabel(detail).tone}>{sourceLabel(detail).label}</StatusBadge><StatusBadge tone={detail.origin === 'sentinel' ? 'info' : 'neutral'}>{detail.origin === 'sentinel' ? 'Possível consulta do Sentinel' : groupFor(detail) === 'administrative' ? 'Administrativa' : 'Origem não identificada'}</StatusBadge></div>
         <pre className={styles.formattedSql}><code>{sqlForDisplay(detail.query)}</code></pre>
         <dl className={styles.detailMetrics}>
           <div><dt>Schema</dt><dd>{detail.schema ?? 'Não informado'}</dd></div><div><dt>Tipo</dt><dd>{detail.statement_type}{detail.transactional ? ' · transacional' : ''}</dd></div>

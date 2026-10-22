@@ -73,6 +73,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     availability_sampler = AvailabilitySampler(
         app.state.application_registry, pm2_runtime, state_store,
         settings.application_process_sample_interval_seconds,
+        settings.availability_failure_threshold,
     )
     repositories = []
     for log_path in log_paths:

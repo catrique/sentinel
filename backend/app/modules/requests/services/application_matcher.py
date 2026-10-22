@@ -43,7 +43,14 @@ class ApplicationMatcher:
         return cls(tuple(rules))
 
     def match(self, path: str, host: str = '') -> ApplicationMatch:
+        clean_path = path.split('?', 1)[0]
+        candidates: list[ApplicationRule] = []
         for rule in self.rules:
-            if path.startswith(rule.path_prefix):
-                return ApplicationMatch(rule.application_id, rule.application_name)
+            prefix = rule.path_prefix
+            if clean_path == prefix or clean_path.startswith(prefix.rstrip('/') + '/'):
+                candidates.append(rule)
+        if candidates:
+            strongest = [item for item in candidates if len(item.path_prefix) == len(candidates[0].path_prefix)]
+            if len({item.application_id for item in strongest}) == 1:
+                return ApplicationMatch(strongest[0].application_id, strongest[0].application_name)
         return ApplicationMatch(None, 'Não identificado')

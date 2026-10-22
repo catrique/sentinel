@@ -104,7 +104,8 @@ export function ApplicationDetailsPage() {
 
     {hasHttp && <Panel title='Telemetria HTTP' description='Métricas da janela de log disponível.'>
       <MetricGrid metrics={[
-        { label: 'Requisições hoje', value: formatNumber(app.http.requests_today), description: 'Desde 00:00 no horário local do servidor.' },
+        { label: 'Requisições hoje', value: formatNumber(app.http.requests_today), description: 'Desde 00:00 UTC nos agregados.' },
+        { label: 'Últimos 30 dias', value: formatNumber(app.requests_30d), description: 'Soma dos dias observados; confira a cobertura.' },
         { label: 'Última hora', value: formatNumber(app.http.requests_last_hour), description: 'Janela móvel de 60 minutos.' },
         { label: 'IPs únicos', value: formatNumber(app.http.unique_ips_today), description: 'Endereços válidos observados hoje.' },
         { label: 'Erros 5xx', value: formatNumber(app.http.errors['5xx']), description: 'Respostas HTTP de servidor.' },

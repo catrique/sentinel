@@ -1,8 +1,10 @@
 import json
+import hashlib
 import os
 import secrets
 import sqlite3
 import unittest
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,6 +20,8 @@ from app.modules.applications.services.nginx_discovery import (
     NginxDiscovery, NginxDiscoverySnapshot, NginxRoute,
 )
 from app.modules.applications.services.discovered_application_registry import DiscoveredApplicationRegistry
+from app.modules.applications.services.availability_sampler import AvailabilitySampler
+from app.modules.applications.entities.application import ApplicationDefinition, RuntimeDefinition
 from app.modules.applications.services.runtime.process_runtime import ProcessSnapshot, RuntimeSnapshot
 from app.modules.applications.services.runtime.discovered_runtime import CommandRuntime
 from app.modules.requests.repositories.nginx_access_log_repository import (
@@ -52,6 +56,38 @@ class DurableNginxTests(unittest.TestCase):
         self.assertEqual(daily['raw_requests'], 2)
         self.assertEqual(daily['popularity_requests'], 1)
 
+    def test_checkpoint_contains_only_digest_and_survives_restart(self):
+        self.write('/example-app/secret-path')
+        self.repository().refresh()
+        with closing(sqlite3.connect(self.store.path)) as connection:
+            marker, size = connection.execute('SELECT marker, marker_size FROM log_checkpoints').fetchone()
+        self.assertEqual(len(marker), 32)
+        self.assertGreater(size, 0)
+        self.assertNotIn(b'secret-path', marker)
+        self.repository().refresh()
+        self.assertEqual(self.store.daily('example-app')[-1]['raw_requests'], 1)
+
+    def test_legacy_raw_checkpoint_is_hashed_by_migration(self):
+        self.write('/example-app/secret-path')
+        self.repository().refresh()
+        raw = b'GET /example-app/secret-path'
+        with closing(sqlite3.connect(self.store.path)) as connection, connection:
+            path, device, inode, offset, updated_at = connection.execute(
+                'SELECT path, device, inode, offset, updated_at FROM log_checkpoints'
+            ).fetchone()
+            connection.execute('DROP TABLE log_checkpoints')
+            connection.execute('''CREATE TABLE log_checkpoints (
+                path TEXT PRIMARY KEY, device INTEGER NOT NULL, inode INTEGER NOT NULL,
+                offset INTEGER NOT NULL, marker BLOB NOT NULL, updated_at TEXT NOT NULL)''')
+            connection.execute('INSERT INTO log_checkpoints VALUES (?, ?, ?, ?, ?, ?)',
+                               (path, device, inode, offset, raw, updated_at))
+            connection.execute('DELETE FROM schema_migrations WHERE version=3')
+        StateStore(self.store.path)
+        with closing(sqlite3.connect(self.store.path)) as connection:
+            marker, size = connection.execute('SELECT marker, marker_size FROM log_checkpoints').fetchone()
+        self.assertEqual(marker, hashlib.sha256(raw).digest())
+        self.assertEqual(size, len(raw))
+
     def test_rename_rotation_reads_old_tail_and_new_file_once(self):
         self.write()
         reader = self.repository()
@@ -75,6 +111,16 @@ class DurableNginxTests(unittest.TestCase):
 
     def test_missing_log_is_distinct_from_zero(self):
         self.assertEqual(self.repository().refresh().state, 'missing')
+
+    def test_invalid_format_and_unmatched_events_have_specific_diagnostics(self):
+        self.log.write_text('not an HTTP access log\n', encoding='utf-8')
+        invalid = self.repository().refresh()
+        self.assertEqual(invalid.state, 'invalid_format')
+        self.assertEqual(invalid.source_diagnostics[0]['rejected_events'], 1)
+        self.log.write_text(log_line(uri='/another-app/item') + '\n', encoding='utf-8')
+        unmatched = self.repository().refresh()
+        self.assertEqual(unmatched.source_diagnostics[0]['state'], 'correlation_unavailable')
+        self.assertEqual(unmatched.source_diagnostics[0]['uncorrelated_events'], 1)
 
     def test_multiple_logs_report_partial_coverage(self):
         self.write()
@@ -133,6 +179,24 @@ class DurableNginxTests(unittest.TestCase):
         self.store.record_availability('never-seen', 'offline')
         self.assertEqual(self.store.incidents(), [])
 
+    def test_availability_sampler_requires_consecutive_offline_checks(self):
+        app = ApplicationDefinition('stable-app', 'Stable', RuntimeDefinition('pm2', ('stable',)))
+        registry = type('Registry', (), {'list': lambda self: (app,)})()
+        class Runtime:
+            status = 'online'
+            def snapshot(self):
+                return RuntimeSnapshot('pm2', 'available', (ProcessSnapshot(
+                    'stable', 1, self.status, None, None, None, 0, None, 'pm2'
+                ),), {'pm2': 'available'})
+        runtime = Runtime()
+        sampler = AvailabilitySampler(registry, runtime, self.store, 15, failure_threshold=2)
+        sampler.sample_once()
+        runtime.status = 'offline'
+        sampler.sample_once()
+        self.assertEqual(self.store.incidents(), [])
+        sampler.sample_once()
+        self.assertEqual(len(self.store.incidents()), 1)
+
     def test_backup_is_consistent_and_reopenable(self):
         self.write()
         self.repository().refresh()
@@ -179,6 +243,55 @@ class DurableNginxTests(unittest.TestCase):
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_server_level_root_discovers_static_site(self):
+        routes, _ = NginxDiscovery.parse('server { server_name static.example.test; root /srv/site; }')
+        self.assertEqual((routes[0].domain, routes[0].path, routes[0].static),
+                         ('static.example.test', '/', True))
+
+    def test_domain_name_alone_does_not_confirm_runtime_correlation(self):
+        runtime = type('Runtime', (), {'snapshot': lambda self: RuntimeSnapshot(
+            'pm2', 'available', (ProcessSnapshot(
+                'orders', 123, 'online', None, None, None, 0, None, 'pm2'
+            ),), {'pm2': 'available'})})()
+        nginx = type('Nginx', (), {'snapshot': lambda self: NginxDiscoverySnapshot(
+            'available', (NginxRoute('orders.example.test', '/', None, None),), ()
+        )})()
+        app = DiscoveredApplicationRegistry(runtime, nginx, {'applications': []}).list()[0]
+        self.assertEqual(app.correlation_state, 'partial')
+        self.assertLess(app.correlation_confidence, 0.85)
+
+    def test_regex_location_maps_to_known_upstream_without_becoming_an_app(self):
+        runtime = type('Runtime', (), {'snapshot': lambda self: RuntimeSnapshot(
+            'pm2', 'available', (ProcessSnapshot(
+                'orders-api', 123, 'online', None, None, None, 0, None, 'pm2', (3000,)
+            ),), {'pm2': 'available'})})()
+        nginx = type('Nginx', (), {'snapshot': lambda self: NginxDiscoverySnapshot(
+            'available', (NginxRoute('orders.example.test', r'^/api/v[0-9]+/',
+                                     'http://127.0.0.1:3000', 3000, 'regex', 'technical_pattern'),), ()
+        )})()
+        registry = DiscoveredApplicationRegistry(runtime, nginx, {'applications': []})
+        self.assertEqual(registry.match('/api/v1/items', 'orders.example.test').application_id,
+                         'auto:orders-api')
+        self.assertEqual(len([item for item in registry.list() if item.type == 'application']), 1)
+
+    def test_only_active_includes_supply_routes_and_conventional_logs(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'sites-enabled').mkdir()
+            (root / 'sites-available').mkdir()
+            (root / 'nginx.conf').write_text('http { include sites-enabled/*; }', encoding='utf-8')
+            (root / 'sites-enabled' / 'live').write_text(
+                'server { server_name live.example.test; '
+                'access_log /var/log/nginx/live.log combined; '
+                'location / { proxy_pass http://127.0.0.1:3000; } }', encoding='utf-8')
+            (root / 'sites-available' / 'unused.conf').write_text(
+                'server { server_name unused.example.test; '
+                'access_log /var/log/nginx/unused.log combined; '
+                'location / { proxy_pass http://127.0.0.1:3001; } }', encoding='utf-8')
+            snapshot = NginxDiscovery(root).snapshot()
+            self.assertEqual([route.domain for route in snapshot.routes], ['live.example.test'])
+            self.assertEqual(snapshot.access_logs, (Path('/var/log/nginx/live.log'),))
+
     def test_nginx_domain_route_and_port(self):
         routes, logs = NginxDiscovery.parse('''
             server { server_name app.example.test;
@@ -290,7 +403,7 @@ class AgentEndpointTests(unittest.TestCase):
                 'SENTINEL_USERNAME': 'tester',
                 'SENTINEL_PASSWORD_HASH': hash_password(password),
                 'SENTINEL_SECRET_KEY': secrets.token_urlsafe(48),
-                'SENTINEL_AGENT_TOKEN': token,
+                'SENTINEL_AGENT_TOKENS': json.dumps({'agent-1': token}),
                 'SENTINEL_STATE_DB_PATH': str(Path(directory) / 'state.sqlite3'),
                 'SENTINEL_ALLOWED_CLIENT_IPS': '127.0.0.1',
                 'SENTINEL_ALLOWED_HOSTS': 'localhost',
@@ -308,6 +421,8 @@ class AgentEndpointTests(unittest.TestCase):
                         self.assertEqual(client.post('/api/agent/snapshots', json=payload).status_code, 401)
                         self.assertEqual(client.post('/api/agent/snapshots', json=payload,
                                          headers={'Authorization': f'Bearer {token}'}).status_code, 204)
+                        self.assertEqual(client.post('/api/agent/snapshots', json={**payload, 'host_id': 'agent-2'},
+                                         headers={'Authorization': f'Bearer {token}'}).status_code, 401)
                         self.assertEqual(client.get('/api/hosts').status_code, 401)
                         login = client.post('/api/auth/token', json={
                             'username': 'tester', 'password': password,

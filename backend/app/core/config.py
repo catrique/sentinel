@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     host_persistence_interval_seconds: float = Field(default=60, ge=10, le=3600)
     central_url: str | None = None
     agent_token: SecretStr = SecretStr('')
+    agent_tokens: dict[str, SecretStr] = Field(default_factory=dict)
     agent_push_interval_seconds: float = Field(default=30, ge=5, le=3600)
     system_sample_interval_seconds: float = Field(default=5, ge=1, le=300)
     application_process_sample_interval_seconds: float = Field(
@@ -62,6 +63,7 @@ class Settings(BaseSettings):
         ge=1,
         le=300,
     )
+    availability_failure_threshold: int = Field(default=2, ge=1, le=10)
     mysql_enabled: bool = False
     mysql_host: str = '127.0.0.1'
     mysql_port: int = Field(default=3306, ge=1, le=65535)
@@ -91,6 +93,17 @@ class Settings(BaseSettings):
         if value is None or (isinstance(value, str) and not value.strip()):
             return None
         return Path(value)
+
+    @field_validator('agent_tokens')
+    @classmethod
+    def validate_agent_tokens(cls, value: dict[str, SecretStr]) -> dict[str, SecretStr]:
+        secrets = [token.get_secret_value() for token in value.values()]
+        if any(not host_id or len(secret) < 32 for host_id, secret in
+               ((host_id, token.get_secret_value()) for host_id, token in value.items())):
+            raise ValueError('Cada agente deve ter host_id e credencial de ao menos 32 caracteres.')
+        if len(secrets) != len(set(secrets)):
+            raise ValueError('Cada agente deve ter uma credencial exclusiva.')
+        return value
 
     @field_validator('allowed_client_ips', 'trusted_proxy_ips', mode='before')
     @classmethod

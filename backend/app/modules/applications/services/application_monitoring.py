@@ -221,11 +221,13 @@ class ApplicationMonitoringService:
             else RequestStatistics.unavailable_application_telemetry()
         )
         latency = statistics['latency']
-        daily = self.state_store.daily(application.id) if self.state_store else []
+        daily = self.state_store.daily(application.id, 30) if self.state_store else []
         last_access = statistics['last_access_at']
         if self.state_store and (stored_last := self.state_store.last_access(application.id)):
             last_access = max(last_access, stored_last) if last_access else stored_last
         today = datetime.now(timezone.utc).date().isoformat()
+        week_start = (datetime.now(timezone.utc).date() - timedelta(days=6)).isoformat()
+        weekly = [row for row in daily if row['day'] >= week_start]
         today_aggregate = next((row for row in daily if row['day'] == today), None)
         today_requests = today_aggregate['raw_requests'] if today_aggregate else (0 if requests.telemetry_active else None)
         today_client_errors = today_aggregate['http_4xx'] if today_aggregate else (0 if requests.telemetry_active else None)
@@ -294,7 +296,7 @@ class ApplicationMonitoringService:
             http_telemetry_status=telemetry_status,
             monitoring_coverage=MonitoringCoverage(
                 state=coverage_state, runtime=runtime_available, http_telemetry=http_available,
-                latency=http_available and bool(events), errors=http_available,
+                latency=http_available and any(event.request_time is not None for event in events), errors=http_available,
                 availability_history=self.state_store is not None,
             ),
             reasons=reasons,
@@ -306,14 +308,17 @@ class ApplicationMonitoringService:
             ram=sum(memory_values) if memory_values else None,
             requests_today=today_requests if self.state_store else statistics['requests_today'],
             requests_last_hour=statistics['requests_last_hour'],
-            requests_last_7_days=sum(row['raw_requests'] for row in daily) if daily else None,
-            requests_7d=sum(row['raw_requests'] for row in daily) if daily else None,
-            popularity_requests_last_7_days=sum(row['popularity_requests'] for row in daily) if daily else None,
+            requests_last_7_days=sum(row['raw_requests'] for row in weekly) if weekly else None,
+            requests_7d=sum(row['raw_requests'] for row in weekly) if weekly else None,
+            requests_30d=sum(row['raw_requests'] for row in daily) if daily else None,
+            requests_last_24_hours=(sum(event.timestamp >= datetime.now(timezone.utc) - timedelta(hours=24)
+                                        for event in events) if requests.telemetry_active and not requests.truncated else None),
+            popularity_requests_last_7_days=sum(row['popularity_requests'] for row in weekly) if weekly else None,
             daily_requests=[{
                 'day': row['day'], 'raw_requests': row['raw_requests'],
                 'popularity_requests': row['popularity_requests'],
                 'http_4xx': row['http_4xx'], 'http_5xx': row['http_5xx'],
-            } for row in daily],
+            } for row in weekly],
             unique_ips_today=statistics['unique_ips_today'],
             average_ms=today_average_ms if self.state_store else latency['average_ms'],
             p90_ms=latency['p90_ms'],

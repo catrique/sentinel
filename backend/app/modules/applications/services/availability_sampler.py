@@ -12,11 +12,14 @@ logger = logging.getLogger(__name__)
 
 class AvailabilitySampler:
     def __init__(self, registry: ApplicationRegistry, runtime: ProcessRuntime,
-                 store: StateStore, interval_seconds: float) -> None:
+                 store: StateStore, interval_seconds: float,
+                 failure_threshold: int = 2) -> None:
         self.registry = registry
         self.runtime = runtime
         self.store = store
         self.interval_seconds = interval_seconds
+        self.failure_threshold = max(1, failure_threshold)
+        self._offline_counts: dict[str, int] = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -40,6 +43,13 @@ class AvailabilitySampler:
                 online = sum(process.status == 'online' for process in processes)
                 status = ('online' if processes and online == len(processes)
                           else 'degraded' if online else 'offline')
+            if status == 'offline':
+                count = self._offline_counts.get(application.id, 0) + 1
+                self._offline_counts[application.id] = count
+                if count < self.failure_threshold:
+                    continue
+            else:
+                self._offline_counts.pop(application.id, None)
             self.store.record_availability(application.id, status)
 
     def start(self) -> None:

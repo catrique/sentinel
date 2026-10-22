@@ -35,6 +35,7 @@ class CollectorStatus(BaseModel):
     sampled_at: datetime | None = None
     detail: str | None = None
     source_states: list[str] = Field(default_factory=list)
+    sources: list[dict] = Field(default_factory=list)
 
 
 class DiagnosticsResponse(BaseModel):
@@ -142,6 +143,7 @@ class GetDiagnosticsQuery(BaseQuery[DiagnosticsResponse]):
                     sampled_at=nginx.last_checked_at,
                     detail='Cobertura parcial' if nginx.truncated else None,
                     source_states=list(nginx.source_states),
+                    sources=list(nginx.source_diagnostics),
                 ),
                 'mysql_summary': CollectorStatus(
                     state=mysql.status,
@@ -216,9 +218,10 @@ async def overview_history(
     _username: Annotated[str, Depends(require_authenticated_user)],
 ) -> ManagementHistoryResponse:
     store = request.app.state.state_store
-    applications = {item.id: item.display_name for item in request.app.state.application_registry.list()}
+    applications = {item.id: item.display_name for item in request.app.state.application_registry.list()
+                    if item.type == 'application'}
     ranking = [{**item, 'display_name': applications.get(item['application_id'], item['application_id'])}
-               for item in store.application_totals(30)]
+               for item in store.application_totals(30) if item['application_id'] in applications]
     return ManagementHistoryResponse(
         requests=store.daily_totals(30),
         requests_state=request.app.state.nginx_access_log_repository.current().state,
@@ -256,9 +259,8 @@ async def ingest_agent_snapshot(
     authorization: Annotated[str | None, Header()] = None,
 ) -> None:
     settings = get_settings()
-    expected = settings.agent_token.get_secret_value()
     supplied = authorization.removeprefix('Bearer ') if authorization else ''
-    if not expected or not hmac.compare_digest(supplied, expected):
+    if not supplied or not settings.agent_tokens:
         raise HTTPException(status_code=401, detail='Credencial de agente inválida.')
     declared_length = request.headers.get('content-length', '')
     if declared_length and (not declared_length.isdigit() or int(declared_length) > 2_000_000):
@@ -274,6 +276,9 @@ async def ingest_agent_snapshot(
         snapshot = AgentSnapshot.model_validate_json(b''.join(parts))
     except ValidationError:
         raise HTTPException(status_code=422, detail='Snapshot inválido.') from None
+    expected = settings.agent_tokens.get(snapshot.host_id)
+    if expected is None or not hmac.compare_digest(supplied, expected.get_secret_value()):
+        raise HTTPException(status_code=401, detail='Credencial de agente inválida.')
     observed = snapshot.observed_at
     if observed.tzinfo is None or abs((datetime.now(timezone.utc) - observed).total_seconds()) > 300:
         raise HTTPException(status_code=422, detail='Horário do agente inválido.')

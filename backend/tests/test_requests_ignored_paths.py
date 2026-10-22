@@ -32,7 +32,7 @@ class IgnoredRequestPathsTests(unittest.TestCase):
         self.assertTrue(IgnoredRequestPaths(('/health',)).matches('/health/live'))
         self.assertFalse(IgnoredRequestPaths(('/health',)).matches('/healthy'))
 
-    def test_ignored_events_never_reach_any_analytics(self) -> None:
+    def test_technical_events_remain_in_raw_traffic_but_not_popularity(self) -> None:
         now = datetime.now(timezone.utc)
         records = [
             log_line(timestamp=now.isoformat(), uri='/example-app/items/1', status=200, request_time=0.1),
@@ -45,43 +45,38 @@ class IgnoredRequestPathsTests(unittest.TestCase):
         self.log_path.write_text('\n'.join(records) + '\n', encoding='utf-8')
         original = self.log_path.read_bytes()
         snapshot = self.repository(self.paths).refresh()
-        self.assertEqual(len(snapshot.events), 2)
+        self.assertEqual(len(snapshot.events), 5)
         self.assertEqual(snapshot.events[1].application_name, 'Não identificado')
         overview = RequestStatistics.overview(snapshot.events, now)
-        self.assertEqual(set(overview['requests'].values()), {2})
-        self.assertEqual(overview['unique_ips'], 1)
-        self.assertEqual(overview['status_groups']['5xx'], 0)
-        self.assertEqual(overview['latency']['average_ms'], 150)
-        self.assertEqual(overview['latency']['p95_ms'], 195)
-        self.assertEqual(overview['latency']['p99_ms'], 199)
-        self.assertEqual(len(overview['top_applications']), 2)
+        self.assertEqual(overview['requests']['today'], 5)
+        self.assertEqual(overview['status_groups']['5xx'], 3)
+        self.assertEqual(sum(event.use_for_popularity for event in snapshot.events), 2)
         endpoints = RequestStatistics.endpoint_statistics(snapshot.events, period='1h', application_id=None, limit=100, sort='requests', now=now)
-        self.assertEqual(sum(item['requests'] for item in endpoints), 2)
+        self.assertEqual(sum(item['requests'] for item in endpoints), 5)
         errors = RequestStatistics.errors(snapshot.events, period='1h', application_id=None, limit=100, now=now)
-        self.assertEqual([item['status'] for item in errors], [404])
+        self.assertEqual({item['status'] for item in errors}, {404, 500})
         recent = RequestStatistics.recent(snapshot.events, application_id=None, method=None, status=None, ip=None, path=None, limit=100)
-        self.assertEqual(len(recent), 2)
-        self.assertFalse(any(self.paths.matches(item['path']) for item in recent))
+        self.assertEqual(len(recent), 5)
         buckets = RequestStatistics.timeseries(snapshot.events, period='1h', bucket='minute', now=now)
-        self.assertEqual(sum(item['requests'] for item in buckets), 2)
+        self.assertEqual(sum(item['requests'] for item in buckets), 5)
         application = RequestStatistics.application_telemetry(tuple(event for event in snapshot.events if event.application_id == 'example-app'), now)
-        self.assertEqual(application['requests_today'], 1)
-        self.assertEqual(application['status_5xx'], 0)
+        self.assertEqual(application['requests_today'], 2)
+        self.assertEqual(application['status_5xx'], 1)
         self.assertEqual(self.log_path.read_bytes(), original)
 
-    def test_restart_append_and_reload_apply_the_same_exclusion(self) -> None:
+    def test_restart_append_and_reload_preserve_technical_classification(self) -> None:
         self.log_path.write_text(log_line(uri='/sentinel-api/api/status') + '\n' + log_line() + '\n', encoding='utf-8')
         self.assertEqual(len(self.repository().refresh().events), 2)
         restarted = self.repository(self.paths)
-        self.assertEqual(len(restarted.refresh().events), 1)
+        self.assertEqual(len(restarted.refresh().events), 2)
         with self.log_path.open('a', encoding='utf-8') as log:
             log.write(log_line(uri='/sentinel/assets/app.js') + '\n')
             log.write(log_line(uri='/sentinel-other') + '\n')
-        self.assertEqual(len(restarted.refresh().events), 2)
-        self.assertEqual(len(restarted.refresh().events), 2)
+        self.assertEqual(len(restarted.refresh().events), 4)
+        self.assertEqual(len(restarted.refresh().events), 4)
         self.log_path.write_text(log_line(uri='/sentinel/') + '\n', encoding='utf-8')
         snapshot = restarted.refresh()
-        self.assertEqual(len(snapshot.events), 2)
+        self.assertEqual(len(snapshot.events), 5)
         self.assertTrue(snapshot.telemetry_active)
 
 

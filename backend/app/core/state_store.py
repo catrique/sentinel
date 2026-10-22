@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import hashlib
 import json
 import logging
 import os
@@ -22,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 
 def is_popularity_request(event: RequestEvent) -> bool:
+    if not event.use_for_popularity:
+        return False
     path = event.uri.split('?', 1)[0].rstrip('/').lower()
     if path in {'/health', '/api/health', '/status', '/api/status', '/metrics', '/api/metrics'}:
         return False
@@ -57,6 +60,7 @@ class StateStore:
             "CREATE TABLE IF NOT EXISTS availability_incidents (id INTEGER PRIMARY KEY, application_id TEXT NOT NULL, started_at TEXT NOT NULL, recovered_at TEXT, duration_seconds REAL)",
             "CREATE INDEX IF NOT EXISTS availability_incidents_time ON availability_incidents(started_at DESC)",
         ),
+        ("ALTER TABLE log_checkpoints ADD COLUMN marker_size INTEGER NOT NULL DEFAULT 0",),
     )
 
     def __init__(self, path: Path, retention_days: int = 365, hourly_retention_days: int = 90) -> None:
@@ -119,6 +123,17 @@ class StateStore:
                             connection.execute(statement)
                         if version == 2:
                             self._migrate_remote_payloads(connection)
+                        if version == 3:
+                            # Previous checkpoints stored up to 128 literal log bytes.
+                            # Hash them inside the migration transaction and retain
+                            # their length so restart verification stays exact.
+                            rows = connection.execute('SELECT path, marker FROM log_checkpoints').fetchall()
+                            for path, marker in rows:
+                                raw = bytes(marker)
+                                connection.execute(
+                                    'UPDATE log_checkpoints SET marker=?, marker_size=? WHERE path=?',
+                                    (hashlib.sha256(raw).digest(), len(raw), path),
+                                )
                         connection.execute('INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)',
                                            (version, datetime.now(timezone.utc).isoformat()))
                         connection.commit()
@@ -192,11 +207,11 @@ class StateStore:
             connection.execute("INSERT INTO metadata(key, value) VALUES ('host_id', ?)", (value,))
             return value
 
-    def checkpoint(self, path: Path) -> tuple[int, int, int, bytes] | None:
+    def checkpoint(self, path: Path) -> tuple[int, int, int, bytes, int] | None:
         with self._lock, self._connect() as connection:
-            row = connection.execute('SELECT device, inode, offset, marker FROM log_checkpoints WHERE path=?',
+            row = connection.execute('SELECT device, inode, offset, marker, marker_size FROM log_checkpoints WHERE path=?',
                                      (str(path),)).fetchone()
-            return (int(row[0]), int(row[1]), int(row[2]), bytes(row[3])) if row else None
+            return (int(row[0]), int(row[1]), int(row[2]), bytes(row[3]), int(row[4])) if row else None
 
     def ingest_log(self, path: Path, device: int, inode: int, offset: int, marker: bytes,
                    events: list[RequestEvent]) -> None:
@@ -215,8 +230,9 @@ class StateStore:
                 item['popular'] += int(is_popularity_request(event))
                 item['4xx'] += int(400 <= event.status < 500)
                 item['5xx'] += int(500 <= event.status < 600)
-                item['latency'] += event.request_time * 1000
-                item['count'] += 1
+                if event.request_time is not None:
+                    item['latency'] += event.request_time * 1000
+                    item['count'] += 1
                 item['last'] = max(item['last'] or stamp, stamp)
         now = datetime.now(timezone.utc).isoformat()
         with self._lock, self._connect() as connection:
@@ -234,10 +250,11 @@ class StateStore:
                         last_access_at=MAX(COALESCE(last_access_at, ''), excluded.last_access_at)''',
                         (application_id, period, item['raw'], item['popular'], item['4xx'], item['5xx'],
                          item['latency'], item['count'], item['last']))
-            connection.execute('''INSERT INTO log_checkpoints(path, device, inode, offset, marker, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET device=excluded.device,
-                inode=excluded.inode, offset=excluded.offset, marker=excluded.marker, updated_at=excluded.updated_at''',
-                (str(path), device, inode, offset, marker, now))
+            connection.execute('''INSERT INTO log_checkpoints(path, device, inode, offset, marker, marker_size, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET device=excluded.device,
+                inode=excluded.inode, offset=excluded.offset, marker=excluded.marker,
+                marker_size=excluded.marker_size, updated_at=excluded.updated_at''',
+                (str(path), device, inode, offset, hashlib.sha256(marker).digest(), len(marker), now))
 
     def daily(self, application_id: str, days: int = 7) -> list[dict]:
         start = (datetime.now(timezone.utc).date() - timedelta(days=days - 1)).isoformat()

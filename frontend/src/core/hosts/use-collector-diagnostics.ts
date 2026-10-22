@@ -3,7 +3,9 @@ import { catchError, exhaustMap, map, of, timer } from 'rxjs';
 import { httpClientService } from '../../shared/networking/http/http-client.service';
 
 export interface CollectorDiagnostics {
-  collectors: Record<string, { state: string; sampled_at: string | null; detail: string | null }>;
+  collectors: Record<string, { state: string; sampled_at: string | null; detail: string | null;
+    sources?: { id: string | null; state: string; processed_events: number;
+      rejected_events: number; uncorrelated_events: number; last_event_at: string | null }[] }>;
 }
 
 export function useCollectorDiagnostics() {

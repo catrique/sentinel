@@ -32,7 +32,7 @@ class RequestStatistics:
 
     @classmethod
     def latency(cls, events: Iterable[RequestEvent]) -> dict[str, float | None]:
-        latencies = [event.request_time * 1_000 for event in events]
+        latencies = [event.request_time * 1_000 for event in events if event.request_time is not None]
         if not latencies:
             return {
                 'average_ms': None,
@@ -301,8 +301,8 @@ class RequestStatistics:
             )
 
         sort_key = {
-            'requests': lambda item: (item['requests'], item['p95_ms']),
-            'p95': lambda item: (item['p95_ms'], item['requests']),
+            'requests': lambda item: (item['requests'], item['p95_ms'] or -1),
+            'p95': lambda item: (item['p95_ms'] or -1, item['requests']),
             'errors': lambda item: (
                 item['client_errors'] + item['server_errors'],
                 item['requests'],
@@ -443,7 +443,8 @@ class RequestStatistics:
             'path': event.uri,
             'normalized_path': event.normalized_path,
             'status': event.status,
-            'latency_ms': RequestStatistics._rounded(event.request_time * 1_000),
+            'latency_ms': (RequestStatistics._rounded(event.request_time * 1_000)
+                           if event.request_time is not None else None),
             'upstream_latency_ms': (
                 RequestStatistics._rounded(event.upstream_response_time * 1_000)
                 if event.upstream_response_time is not None

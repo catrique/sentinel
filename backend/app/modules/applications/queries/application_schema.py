@@ -79,6 +79,8 @@ class ApplicationSummary(BaseModel):
     requests_last_hour: int | None = Field(default=None, ge=0)
     requests_last_7_days: int | None = Field(default=None, ge=0)
     requests_7d: int | None = Field(default=None, ge=0)
+    requests_30d: int | None = Field(default=None, ge=0)
+    requests_last_24_hours: int | None = Field(default=None, ge=0)
     popularity_requests_last_7_days: int | None = Field(default=None, ge=0)
     daily_requests: list[dict] = Field(default_factory=list)
     unique_ips_today: int | None = Field(default=None, ge=0)

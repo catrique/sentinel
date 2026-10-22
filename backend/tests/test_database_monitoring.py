@@ -63,9 +63,10 @@ class MysqlV2Tests(unittest.TestCase):
             'query_text': 'SELECT * FROM `sales`.`orders` WHERE id = ?'
         })
         self.assertEqual(internal['origin'], 'sentinel')
+        self.assertEqual(internal['source_confidence'], 'low')
         self.assertEqual(business['origin'], 'unidentified')
         self.assertIsNone(business['source_application'])
-        self.assertEqual(business['endpoint'], 'NÃ£o identificado')
+        self.assertEqual(business['endpoint'], 'Não identificado')
 
     def test_digest_converts_picoseconds_and_separates_commit(self):
         client = MysqlClient(settings(mysql_cost_threshold_ms=2))

@@ -60,6 +60,8 @@ export interface Application {
   requests_last_7_days?: number | null;
   popularity_requests_last_7_days?: number | null;
   requests_7d?: number | null;
+  requests_30d?: number | null;
+  requests_last_24_hours?: number | null;
   p95?: number | null;
   errors_5xx?: number | null;
   restarts?: number;

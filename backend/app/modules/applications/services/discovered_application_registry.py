@@ -98,9 +98,24 @@ class DiscoveredApplicationRegistry(ApplicationRegistry):
         ]
         if not matches:
             return ApplicationMatch(None, 'Não identificado')
-        longest = max(len(route.path) for route, _, _ in matches)
-        strongest = [item for item in matches if len(item[0].path) == longest]
-        if not host and len({application_id for _, application_id, _ in strongest}) > 1:
+        if host:
+            domain_rank = max(2 if route.domain == host else 1 if route.domain.startswith('*.') else 0
+                              for route, _, _ in matches)
+            matches = [item for item in matches
+                       if (2 if item[0].domain == host else 1 if item[0].domain.startswith('*.') else 0) == domain_rank]
+        # Prefer an exact location, then the longest ^~ prefix. Otherwise Nginx
+        # tests regexes in declaration order before using the longest prefix.
+        exact = [item for item in matches if item[0].match_mode == 'exact']
+        prefixes = [item for item in matches if item[0].match_mode in {'prefix', 'prefix_no_regex'}]
+        longest_prefix = max(prefixes, key=lambda item: len(item[0].path)) if prefixes else None
+        regex = [item for item in matches if item[0].match_mode in {'regex', 'regex_ci'}]
+        pool = exact or ([longest_prefix] if longest_prefix and longest_prefix[0].match_mode == 'prefix_no_regex' else []) or regex or prefixes
+        if pool is regex:
+            strongest = [pool[0]]
+        else:
+            longest = max(len(route.path) for route, _, _ in pool)
+            strongest = [item for item in pool if len(item[0].path) == longest]
+        if len({application_id for _, application_id, _ in strongest}) > 1:
             return ApplicationMatch(None, 'Não identificado')
         route, application_id, _ = max(
             strongest, key=lambda item: (item[0].domain != '_', item[0].match_mode == 'exact')
@@ -132,7 +147,7 @@ class DiscoveredApplicationRegistry(ApplicationRegistry):
             nginx_snapshot = self.nginx.snapshot()
             routes = nginx_snapshot.routes
             nginx_ports = {route.port for route in routes
-                           if route.classification == 'application' and route.port}
+                           if route.classification in {'application', 'technical_pattern'} and route.port}
 
             records: dict[str, ApplicationDefinition] = {}
             aliases: dict[str, set[str]] = {}
@@ -206,7 +221,9 @@ class DiscoveredApplicationRegistry(ApplicationRegistry):
 
             route_map: list[tuple[NginxRoute, str, re.Pattern[str] | None]] = []
             for route in routes:
-                if route.classification != 'application':
+                if route.classification != 'application' and not (
+                    route.classification == 'technical_pattern' and route.port
+                ):
                     continue
                 manual_match = self.manual_matcher.match(route.path, route.domain)
                 score_by_id: dict[str, float] = {}
@@ -238,7 +255,8 @@ class DiscoveredApplicationRegistry(ApplicationRegistry):
                         routes=tuple(dict.fromkeys((*current.routes, route.path))),
                         sources=tuple(dict.fromkeys((*current.sources, 'nginx'))),
                         correlation_confidence=max(current.correlation_confidence, confidence),
-                        correlation_state='fully_correlated' if has_runtime else 'route_only',
+                        correlation_state=('fully_correlated' if has_runtime and confidence >= 0.85
+                                           else 'partial' if has_runtime else 'route_only'),
                         route_classifications=tuple(dict.fromkeys((*current.route_classifications, route.classification))),
                     )
                     route_map.append((route, selected_id, regex))
@@ -278,7 +296,8 @@ class DiscoveredApplicationRegistry(ApplicationRegistry):
             for item_id, item in records.items():
                 correlation_state = item.correlation_state
                 if item.runtime is not None and item.routes:
-                    correlation_state = 'fully_correlated'
+                    correlation_state = ('fully_correlated' if item.correlation_confidence >= 0.85
+                                         else 'partial')
                 elif item.runtime is not None:
                     correlation_state = 'runtime_only'
                 elif item.routes and item.type == 'application':

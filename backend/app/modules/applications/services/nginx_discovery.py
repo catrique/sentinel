@@ -4,6 +4,7 @@ Unsupported directives remain unknown; no Nginx command or reload is issued.
 """
 
 import re
+import glob
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
@@ -55,20 +56,23 @@ class NginxDiscovery:
         routes: list[NginxRoute] = []
         logs: set[Path] = set()
         readable = 0
+        nginx_conf = self.config_dir / 'nginx.conf'
+        if not nginx_conf.is_file():
+            return NginxDiscoverySnapshot('missing', (), ())
         try:
-            paths = set(self.config_dir.rglob('*.conf'))
-            # Debian/Ubuntu sites-enabled entries commonly omit the .conf suffix.
-            for directory in ('sites-enabled', 'conf.d'):
-                root = self.config_dir / directory
-                if root.is_dir():
-                    paths.update(path for path in root.iterdir() if path.is_file())
-            paths = sorted(paths)[:200]
-            nginx_conf = self.config_dir / 'nginx.conf'
-            if nginx_conf.is_file() and nginx_conf not in paths:
-                paths.insert(0, nginx_conf)
+            paths = [nginx_conf]
         except OSError:
             return NginxDiscoverySnapshot('inaccessible', (), ())
-        for path in paths:
+        seen: set[Path] = set()
+        while paths and len(seen) < 200:
+            path = paths.pop(0)
+            try:
+                canonical = path.resolve()
+            except OSError:
+                continue
+            if canonical in seen:
+                continue
+            seen.add(canonical)
             try:
                 if not path.is_file() or path.stat().st_size > 1_000_000:
                     continue
@@ -76,6 +80,14 @@ class NginxDiscovery:
             except OSError:
                 continue
             readable += 1
+            # Follow only files included by the active configuration. A broad
+            # recursive scan also sees disabled sites under sites-available.
+            without_comments = re.sub(r'(?m)^\s*#.*$', '', content)
+            for pattern in re.findall(r'\binclude\s+([^;\s]+)\s*;', without_comments):
+                target = Path(pattern)
+                if not target.is_absolute():
+                    target = self.config_dir / target
+                paths.extend(Path(item) for item in sorted(glob.glob(str(target)))[:200])
             found_routes, found_logs = self.parse(content)
             routes.extend(found_routes)
             logs.update(found_logs)
@@ -105,13 +117,13 @@ class NginxDiscovery:
                 keyword, _, value = statement.partition(' ')
                 stack.append((keyword, value))
                 if keyword == 'server' and not any(item[0] == 'upstream' for item in stack[:-1]):
-                    current_server = {'domains': [], 'locations': []}
+                    current_server = {'domains': [], 'locations': [], 'root': False}
                 if keyword == 'location' and current_server is not None:
                     parts = value.split()
                     modifier = parts[0] if parts and parts[0] in {'=', '^~', '~', '~*'} else ''
                     current_location = {
                         'path': parts[-1] if parts else '/', 'target': None,
-                        'match_mode': 'regex_ci' if modifier == '~*' else 'regex' if modifier == '~' else 'exact' if modifier == '=' else 'prefix',
+                        'match_mode': 'regex_ci' if modifier == '~*' else 'regex' if modifier == '~' else 'exact' if modifier == '=' else 'prefix_no_regex' if modifier == '^~' else 'prefix',
                         'static': False,
                     }
                 continue
@@ -123,6 +135,12 @@ class NginxDiscovery:
                     current_server['locations'].append(current_location)
                     current_location = None
                 elif keyword == 'server' and current_server is not None:
+                    if current_server['root'] and not any(location['path'] == '/' and
+                                                           location['match_mode'] in {'prefix', 'prefix_no_regex'}
+                                                           for location in current_server['locations']):
+                        current_server['locations'].append({
+                            'path': '/', 'target': None, 'match_mode': 'prefix', 'static': True,
+                        })
                     for domain in current_server['domains'] or ['_']:
                         for location in current_server['locations']:
                             target = location['target']
@@ -163,9 +181,11 @@ class NginxDiscovery:
                 current_location['target'] = value
             elif keyword in {'root', 'alias'} and current_location is not None:
                 current_location['static'] = True
+            elif keyword == 'root' and current_server is not None and current_location is None:
+                current_server['root'] = True
             elif keyword == 'access_log':
                 parts = value.split()
-                if len(parts) >= 2 and parts[1] == 'sentinel_json' and parts[0].startswith('/'):
+                if parts and parts[0].startswith('/'):
                     logs.add(Path(parts[0]))
             elif keyword == 'server' and stack and stack[-1][0] == 'upstream':
                 parsed = value.split(':')

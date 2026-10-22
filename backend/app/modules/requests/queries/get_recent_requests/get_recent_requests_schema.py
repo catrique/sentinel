@@ -14,7 +14,7 @@ class RecentRequest(BaseModel):
     path: str
     normalized_path: str
     status: int = Field(ge=100, le=599)
-    latency_ms: float = Field(ge=0)
+    latency_ms: float | None = Field(default=None, ge=0)
     upstream_latency_ms: float | None = Field(default=None, ge=0)
     bytes_sent: int = Field(ge=0)
     user_agent: str | None

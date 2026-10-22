@@ -19,6 +19,7 @@ class CollectionAvailability(BaseModel):
         'partial',
         'pending',
         'storage_error',
+        'invalid_format',
     ]
     message: str
 
@@ -46,6 +47,7 @@ AVAILABILITY_MESSAGES = {
     'partial': 'Alguns logs Nginx indisponíveis; cobertura parcial.',
     'pending': 'Aguardando primeira coleta do log Nginx.',
     'storage_error': 'Falha ao persistir checkpoint e agregados.',
+    'invalid_format': 'O log contém linhas sem formato HTTP suportado.',
 }
 
 
@@ -56,6 +58,7 @@ def response_metadata(snapshot: RepositorySnapshot) -> dict:
         'partial': 'active',
         'pending': 'unavailable',
         'storage_error': 'unavailable',
+        'invalid_format': 'unavailable',
         'disabled': 'disabled',
         'not_configured': 'not_configured',
         'missing': 'unavailable',
