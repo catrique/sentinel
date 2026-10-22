@@ -44,6 +44,29 @@ class MysqlV2Tests(unittest.TestCase):
         self.assertEqual(MysqlClient.sanitize_query("SET PASSWORD='private'"),
                          '[conteúdo sensível ocultado]')
 
+    def test_sql_sanitizer_preserves_identifiers_and_masks_only_literals(self):
+        text = MysqlClient.sanitize_digest_text(
+            "SELECT `sales`.`orders`.`email` FROM `sales`.`orders` "
+            "WHERE `customer_id`=4821 AND email='private@example.test'"
+        )
+        self.assertIn('`sales`.`orders`.`email`', text)
+        self.assertIn('`customer_id`=?', text)
+        self.assertNotIn('private@example.test', text)
+
+    def test_query_origin_requires_sentinel_signature(self):
+        client = MysqlClient(settings())
+        base = dict(schema='app', digest='x', executions=1, total_timer_ps=1)
+        internal = client._normalize_digest(base | {
+            'query_text': 'SELECT * FROM performance_schema.events_statements_summary_by_digest'
+        })
+        business = client._normalize_digest(base | {
+            'query_text': 'SELECT * FROM `sales`.`orders` WHERE id = ?'
+        })
+        self.assertEqual(internal['origin'], 'sentinel')
+        self.assertEqual(business['origin'], 'unidentified')
+        self.assertIsNone(business['source_application'])
+        self.assertEqual(business['endpoint'], 'NÃ£o identificado')
+
     def test_digest_converts_picoseconds_and_separates_commit(self):
         client = MysqlClient(settings(mysql_cost_threshold_ms=2))
         row = dict(schema='app', digest='a', query_text='SELECT * FROM orders WHERE id = ?',

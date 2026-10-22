@@ -122,6 +122,11 @@ class DatabaseQueryDigest(BaseModel):
     query: str
     statement_type: str
     transactional: bool = False
+    origin: Literal['sentinel', 'unidentified'] = 'unidentified'
+    source_application: str | None = None
+    source_identification_method: str = 'not_identified'
+    source_confidence: Literal['high', 'medium', 'low', 'none'] = 'none'
+    endpoint: str = 'Não identificado'
     high_cost: bool = False
     executions: int = Field(ge=0)
     timing: DatabaseQueryTiming
@@ -130,6 +135,7 @@ class DatabaseQueryDigest(BaseModel):
     warnings: int | None = None
     first_seen: datetime | None = None
     last_seen: datetime | None = None
+    last_execution_at: datetime | None = None
 
 
 class DatabaseQueryDigestsResponse(BaseModel):

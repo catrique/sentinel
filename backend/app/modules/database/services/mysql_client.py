@@ -19,11 +19,11 @@ STATUS_NAMES = (
 VARIABLE_NAMES = ('version', 'max_connections')
 INTERNAL_SCHEMAS = ('information_schema', 'performance_schema', 'mysql', 'sys')
 SENSITIVE_SQL = re.compile(
-    r'\b(password|passwd|identified\s+by|token|secret|authorization|credential)\b', re.I
+    r'\b(?:SET\s+PASSWORD|IDENTIFIED\s+BY|CREATE\s+USER|ALTER\s+USER)\b', re.I
 )
 SQL_PRIVATE_TOKENS = re.compile(
     r"'(?:''|\\.|[^'\\])*(?:'|\Z)|\"(?:\"\"|\\.|[^\"\\])*(?:\"|\Z)"
-    r'|`(?:``|[^`])*(?:`|\Z)|/\*.*?(?:\*/|\Z)|--[^\r\n]*|#[^\r\n]*', re.S,
+    r'|/\*.*?(?:\*/|\Z)|--[^\r\n]*|#[^\r\n]*', re.S,
 )
 NUMBER_LITERAL = re.compile(r'(?<![\w.])(?:0x[0-9a-f]+|\d+(?:\.\d+)?(?:e[+-]?\d+)?)(?![\w.])', re.I)
 CONNECTION_ERRORS = {1040, 1927, 2002, 2003, 2006, 2013, 2055, 4031}
@@ -150,10 +150,10 @@ class MysqlClient:
     def sanitize_query(value: Any, max_length: int = 240) -> str | None:
         if not isinstance(value, str) or not value.strip():
             return None
-        if '\\' in value or SENSITIVE_SQL.search(value):
+        if SENSITIVE_SQL.search(value):
             return '[conteúdo sensível ocultado]'
         safe = SQL_PRIVATE_TOKENS.sub(
-            lambda match: '?' if match[0][0] in "'\"`" else ' ', value
+            lambda match: '?' if match[0][0] in "'\"" else ' ', value
         )
         safe = NUMBER_LITERAL.sub('?', re.sub(r'\s+', ' ', safe).strip())
         return safe[:max_length]
@@ -208,6 +208,11 @@ class MysqlClient:
         query = self.sanitize_digest_text(row.get('query_text')) or '[query indisponível]'
         statement_type = (query.split(None, 1)[0].upper() if query else 'UNKNOWN')
         transactional = statement_type in {'COMMIT', 'ROLLBACK', 'BEGIN', 'START', 'SAVEPOINT', 'SET'}
+        internal_signature = bool(re.match(
+            r'^(?:SHOW\s+GLOBAL\s+(?:STATUS|VARIABLES)|SHOW\s+FULL\s+PROCESSLIST|'
+            r'SELECT\b.*\bFROM\s+`?performance_schema`?\.`?events_statements_summary_by_digest`?)',
+            query, re.I | re.S,
+        ))
         average_ms = round(average / 1_000_000_000, 3) if average is not None else None
         return {
             'schema': optional_text(row.get('schema')),
@@ -215,6 +220,11 @@ class MysqlClient:
             'query': query,
             'statement_type': statement_type,
             'transactional': transactional,
+            'origin': 'sentinel' if internal_signature else 'unidentified',
+            'source_application': None,
+            'source_identification_method': 'sentinel_signature' if internal_signature else 'not_identified',
+            'source_confidence': 'high' if internal_signature else 'none',
+            'endpoint': 'Não identificado',
             'high_cost': average_ms is not None and average_ms >= self._settings.mysql_cost_threshold_ms,
             'executions': executions,
             'timing': {
@@ -230,4 +240,5 @@ class MysqlClient:
             'errors': optional_integer(row.get('errors')),
             'warnings': optional_integer(row.get('warnings')),
             'first_seen': row.get('first_seen'), 'last_seen': row.get('last_seen'),
+            'last_execution_at': row.get('last_seen'),
         }
