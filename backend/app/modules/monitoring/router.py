@@ -169,15 +169,22 @@ class GetMonitoringOverviewQuery(BaseQuery[MonitoringOverviewResponse]):
         sampled = state.system_metrics_sampler.get_snapshot()
         fresh = bool(sampled and (datetime.now(timezone.utc) - sampled.sampled_at).total_seconds()
                      <= 3 * get_settings().system_sample_interval_seconds)
-        applications = state.application_registry.list()
+        applications = [item for item in state.application_registry.list()
+                        if item.type == 'application']
         runtime = state.pm2_runtime.current()
         counts = {'online': 0, 'offline': 0, 'degraded': 0, 'unknown': 0}
         for application in applications:
             if not application.runtime:
                 counts['unknown'] += 1
                 continue
+            provider_state = runtime.providers.get(application.runtime.type, runtime.availability)
+            if provider_state == 'unavailable':
+                counts['unknown'] += 1
+                continue
             processes = [item for item in runtime.processes
-                         if item.name in application.runtime.process_names]
+                         if item.name in application.runtime.process_names
+                         and (application.runtime.type == 'mixed'
+                              or item.manager == application.runtime.type)]
             online = sum(item.status == 'online' for item in processes)
             key = ('unknown' if not processes and runtime.availability == 'unavailable'
                    else 'online' if processes and online == len(processes)

@@ -26,6 +26,8 @@ class AvailabilitySampler:
         applications = self.registry.list()
         snapshot = self.runtime.snapshot()
         for application in applications:
+            if application.type != 'application':
+                continue
             definition = application.runtime
             if definition is None:
                 status = 'unknown'

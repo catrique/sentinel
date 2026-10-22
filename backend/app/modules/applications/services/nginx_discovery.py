@@ -132,16 +132,20 @@ class NginxDiscovery:
                                 port = upstreams.get(parsed.hostname)
                             path = location['path']
                             raw_static = bool(re.search(
-                                r'(?i)(?:\\?\.(?:css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|woff2?|ttf|eot|pdf|zip))(?:[|)$]|$)',
+                                r'(?i)\\?\.(?:css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|woff2?|ttf|eot|pdf|zip)',
                                 path,
                             ))
                             static = bool(location['static'] or raw_static or (
                                 location['match_mode'] not in {'regex', 'regex_ci'}
                                 and re.match(r'^/(?:assets?|static|public|media|fonts?)(?:/|$)', path, re.I)
                             ))
+                            asset_prefix = bool(re.match(
+                                r'^/(?:assets?|static|public|media|fonts?)(?:/|$)', path, re.I
+                            ))
                             classification = (
-                                'static_pattern' if static
+                                'static_pattern' if raw_static or (static and location['match_mode'] in {'regex', 'regex_ci'})
                                 else 'technical_pattern' if location['match_mode'] in {'regex', 'regex_ci'}
+                                else 'static_pattern' if asset_prefix or raw_static
                                 else 'application'
                             )
                             routes.append(NginxRoute(

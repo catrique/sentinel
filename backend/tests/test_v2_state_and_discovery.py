@@ -202,6 +202,28 @@ class DiscoveryTests(unittest.TestCase):
         }))
         self.assertEqual(remapped.processes[0].ports, (3000, 8080))
 
+    def test_systemd_ignores_inactive_units_and_requires_application_evidence(self):
+        runtime = CommandRuntime('systemd', [])
+        parsed = runtime._parse('''
+  cron.service loaded active running Regular background program processing daemon
+  legacy.service loaded inactive dead Old service
+  custom-api.service loaded active running Custom API
+''')
+        self.assertEqual([item.name for item in parsed.processes], ['cron', 'custom-api'])
+        self.assertFalse(parsed.processes[0].application_candidate)
+        self.assertFalse(parsed.processes[1].application_candidate)
+
+    def test_static_publication_root_is_application_not_asset_noise(self):
+        routes, _ = NginxDiscovery.parse('''
+            server { server_name docs.example.test;
+              location / { root /srv/www/docs; }
+              location /assets/ { alias /srv/www/docs/assets/; }
+            }
+        ''')
+        self.assertEqual(routes[0].classification, 'application')
+        self.assertTrue(routes[0].static)
+        self.assertEqual(routes[1].classification, 'static_pattern')
+
     def test_agent_requires_https(self):
         with self.assertRaises(ValueError):
             destination_url('http://central.example.test')
@@ -213,6 +235,8 @@ class DiscoveryTests(unittest.TestCase):
             'mixed', 'available', (
                 ProcessSnapshot('web-api', 123, 'online', None, None, None, 0, None,
                                 'pm2', (3000,)),
+                ProcessSnapshot('custom-api', 124, 'online', None, None, None, 0, None,
+                                'systemd', (3000,), False, ()),
                 ProcessSnapshot('sshd', 456, 'online', None, None, None, 0, None,
                                 'systemd'),
             ), {'pm2': 'available', 'systemd': 'available'},
@@ -225,6 +249,8 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(len(applications), 1)
         self.assertEqual(applications[0].routes, ('/',))
         self.assertEqual(applications[0].type, 'application')
+        self.assertEqual(applications[0].runtime.type, 'mixed')
+        self.assertEqual(set(applications[0].runtime.process_names), {'web-api', 'custom-api'})
         self.assertEqual(applications[0].correlation_state, 'fully_correlated')
         self.assertGreaterEqual(applications[0].correlation_confidence, 0.98)
         self.assertEqual(registry.match('/', 'web.example.test').application_id,

@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from app.modules.applications.queries.application_schema import (
     ApplicationDetail,
@@ -17,6 +17,27 @@ from app.modules.applications.queries.list_applications.list_applications_query 
 from app.modules.auth.bearer_authentication import require_authenticated_user
 
 router = APIRouter(prefix='/applications', tags=['applications'])
+
+
+@router.get('/discovery')
+async def discovery_diagnostics(
+    request: Request,
+    _username: Annotated[str, Depends(require_authenticated_user)],
+) -> dict:
+    """Technical Nginx patterns stay in diagnostics, never application list."""
+    snapshot = request.app.state.nginx_discovery.snapshot()
+    items = [
+        {
+            'type': route.classification,
+            'raw_name': route.path,
+            'domain': route.domain,
+            'target': route.target,
+            'source': 'nginx',
+            'match_mode': route.match_mode,
+        }
+        for route in snapshot.routes if route.classification != 'application'
+    ]
+    return {'status': snapshot.state, 'items': items, 'count': len(items)}
 
 
 @router.get('', response_model=ApplicationsResponse)

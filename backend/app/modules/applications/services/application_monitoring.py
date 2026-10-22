@@ -58,7 +58,7 @@ class ApplicationMonitoringService:
         self.state_store = state_store
 
     def list_applications(self) -> list[ApplicationSummary]:
-        applications = self.registry.list()
+        applications = tuple(item for item in self.registry.list() if item.type == 'application')
         runtime = self._runtime_snapshot(applications)
         process_metrics = self.process_metrics_sampler.snapshot()
         requests = (
@@ -256,7 +256,7 @@ class ApplicationMonitoringService:
         correlation = application.correlation_state
         coverage_state = (
             'not_monitored' if application.type in {'static_pattern', 'technical_pattern', 'unknown'}
-            else 'full' if runtime_available and http_available and correlation == 'full'
+            else 'full' if runtime_available and http_available and correlation in {'full', 'fully_correlated'}
             else 'runtime_only' if runtime_available and not http_available
             else 'http_only' if not runtime_available and http_available
             else 'partial' if runtime_available or http_available

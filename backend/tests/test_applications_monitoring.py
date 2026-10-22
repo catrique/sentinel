@@ -238,6 +238,18 @@ class ApplicationMonitoringServiceTests(unittest.TestCase):
         self.assertEqual(item.cpu_percent, 2)
         self.assertEqual(item.memory_bytes, 150)
 
+    def test_missing_http_telemetry_does_not_mark_online_runtime_offline(self) -> None:
+        item = self.service(
+            processes=(
+                ProcessSnapshot('example-api', 10, 'online', 1, 100, 60, 0, None),
+                ProcessSnapshot('example-worker', 11, 'online', 0, 50, 60, 0, None),
+            ),
+            repository_state='missing',
+        ).list_applications()[0]
+        self.assertEqual(item.runtime_status, 'online')
+        self.assertEqual(item.overall_status, 'partial')
+        self.assertEqual(item.http_telemetry_status, 'unavailable')
+
     def test_missing_process_is_controlled_and_requests_are_correlated_by_id(self) -> None:
         newest = datetime.now(timezone.utc) - timedelta(seconds=10)
         detail = self.service(

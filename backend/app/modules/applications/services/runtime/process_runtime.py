@@ -19,6 +19,8 @@ class ProcessSnapshot:
     last_start_at: datetime | None
     manager: str = 'pm2'
     ports: tuple[int, ...] = ()
+    application_candidate: bool = True
+    discovery_evidence: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

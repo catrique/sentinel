@@ -40,6 +40,8 @@ class CommandRuntime(ProcessRuntime):
                         if result.returncode == 0 and len(result.stdout) <= 2_000_000
                         else RuntimeSnapshot(self.manager, 'unavailable', ())
                     )
+                    if self.manager == 'systemd' and value.availability == 'available':
+                        value = self._enrich_systemd(executable, value)
                 except (OSError, subprocess.SubprocessError):
                     value = RuntimeSnapshot(self.manager, 'unavailable', ())
             self._cached, self._cached_at = value, monotonic()
@@ -76,13 +78,70 @@ class CommandRuntime(ProcessRuntime):
                 if len(fields) < 4 or not fields[0].endswith('.service'):
                     continue
                 name = fields[0].removesuffix('.service')
-                if name.startswith(('systemd-', 'user@', 'session-', 'dbus')):
+                active, substate = fields[2].casefold(), fields[3].casefold()
+                if active not in {'active', 'failed'} or substate not in {'running', 'failed'}:
                     continue
-                status = 'online' if fields[3] == 'running' else 'errored' if fields[2] == 'failed' else 'offline'
+                status = 'online' if active == 'active' and substate == 'running' else 'errored'
                 processes.append(ProcessSnapshot(
-                    name, None, status, None, None, None, 0, None, 'systemd'
+                    name, None, status, None, None, None, 0, None, 'systemd',
+                    application_candidate=False,
                 ))
         return RuntimeSnapshot(self.manager, 'available', tuple(processes))
+
+    def _enrich_systemd(self, executable: str, snapshot: RuntimeSnapshot) -> RuntimeSnapshot:
+        """Inspect active/failed units only; system services need application evidence."""
+        units = [f'{item.name}.service' for item in snapshot.processes[:100]]
+        if not units:
+            return snapshot
+        try:
+            result = subprocess.run(
+                [executable, 'show', '--no-pager', '--property=Id,FragmentPath,ExecStart', *units],
+                capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=5, check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return snapshot
+        if result.returncode != 0 or len(result.stdout) > 2_000_000:
+            return snapshot
+        details: dict[str, dict[str, str]] = {}
+        current: dict[str, str] = {}
+        unit_id = ''
+        for line in result.stdout.splitlines() + ['Id=']:
+            key, separator, value = line.partition('=')
+            if not separator:
+                continue
+            if key == 'Id':
+                if unit_id:
+                    details[unit_id.removesuffix('.service')] = current
+                unit_id, current = value, {}
+            elif key in {'FragmentPath', 'ExecStart'}:
+                current[key] = value
+        enriched = []
+        for process in snapshot.processes:
+            metadata = details.get(process.name, {})
+            fragment = metadata.get('FragmentPath', '').replace('\\', '/')
+            command = metadata.get('ExecStart', '')
+            executable_match = re.search(r'\bpath=([^ ;}]+)', command)
+            command_path = executable_match.group(1).replace('\\', '/') if executable_match else ''
+            command_name = command_path.rsplit('/', 1)[-1].casefold()
+            custom_unit = fragment.startswith(('/etc/systemd/system/', '/usr/local/lib/systemd/system/'))
+            app_command = command_name in {
+                'node', 'npm', 'yarn', 'pnpm', 'bun', 'deno', 'python', 'python3',
+                'gunicorn', 'uvicorn', 'uwsgi', 'java', 'dotnet', 'ruby', 'puma',
+                'php', 'php-fpm', 'go', 'celery', 'artisan',
+            } or any(path in command for path in ('/opt/', '/srv/', '/home/', '/var/www/'))
+            ports = tuple(sorted({int(value) for value in re.findall(
+                r'(?:--port(?:=|\s+)|--listen(?:=|\s+)|(?:^|\s)-p\s+|PORT=)(\d{1,5})', command
+            ) if 1 <= int(value) <= 65535}))
+            internal = _is_systemd_infrastructure(process.name)
+            evidence = tuple(value for value, matched in (
+                ('custom_unit_path', custom_unit), ('application_command', app_command),
+            ) if matched)
+            enriched.append(ProcessSnapshot(
+                process.name, process.pid, process.status, process.cpu_percent, process.memory_bytes,
+                process.uptime_seconds, process.restart_count, process.last_start_at,
+                process.manager, ports, bool(evidence) and not internal, evidence,
+            ))
+        return RuntimeSnapshot(snapshot.manager, snapshot.availability, tuple(enriched), snapshot.providers)
 
 
 class CompositeRuntime(ProcessRuntime):
@@ -115,6 +174,22 @@ def optional_runtime(cache_seconds: float = 15) -> CompositeRuntime:
         Pm2Runtime(cache_seconds=cache_seconds),
         CommandRuntime('docker', ['docker', 'ps', '-a', '--format', '{{json .}}'], cache_seconds),
         CommandRuntime('systemd', [
-            'systemctl', 'list-units', '--all', '--type=service', '--no-legend', '--plain'
+            'systemctl', 'list-units', '--type=service', '--state=running,failed',
+            '--no-legend', '--plain', '--no-pager'
         ], cache_seconds),
+    ))
+
+
+def _is_systemd_infrastructure(name: str) -> bool:
+    value = name.casefold().removesuffix('.service')
+    exact = {
+        'accounts-daemon', 'avahi-daemon', 'bluetooth', 'containerd', 'cron', 'crond',
+        'cups', 'dbus', 'docker', 'fail2ban', 'firewalld', 'getty', 'irqbalance',
+        'mariadb', 'modemmanager', 'multipathd', 'mysql', 'nginx', 'networkmanager',
+        'polkit', 'postgresql', 'redis', 'redis-server', 'rsyslog', 'snapd', 'ssh',
+        'sshd', 'udev',
+    }
+    return value in exact or value.startswith((
+        'systemd-', 'user@', 'session-', 'getty@', 'serial-getty@', 'apt-daily',
+        'apt-daily-upgrade', 'lvm2-', 'rpc-',
     ))

@@ -24,7 +24,11 @@ _INFRASTRUCTURE = {
 
 def identity(name: str) -> str:
     value = re.sub(r'[^a-z0-9]+', '-', name.casefold()).strip('-')
-    return re.sub(r'-(api|worker|web|frontend|backend|service)$', '', value) or value
+    return value
+
+
+def _association_identity(name: str) -> str:
+    return re.sub(r'-(api|worker|web|frontend|backend|service)$', '', identity(name))
 
 
 def _friendly(raw_name: str, *, domain: str = '', path: str = '') -> str:
@@ -127,6 +131,8 @@ class DiscoveredApplicationRegistry(ApplicationRegistry):
             processes = tuple(runtime.processes)
             nginx_snapshot = self.nginx.snapshot()
             routes = nginx_snapshot.routes
+            nginx_ports = {route.port for route in routes
+                           if route.classification == 'application' and route.port}
 
             records: dict[str, ApplicationDefinition] = {}
             aliases: dict[str, set[str]] = {}
@@ -147,12 +153,28 @@ class DiscoveredApplicationRegistry(ApplicationRegistry):
                     if item.runtime and process.name in item.runtime.process_names
                 ), None)
                 if process.manager == 'systemd' and manual_id is None:
-                    # Infrastructure units become candidates only through a useful route.
+                    # Only application-like units or units with explicit Nginx evidence qualify.
                     if identity(process.name) in _INFRASTRUCTURE:
+                        continue
+                    if (not getattr(process, 'application_candidate', True)
+                            and not nginx_ports.intersection(process.ports)):
                         continue
                 if not canonical:
                     canonical = hashlib.sha256(process.name.encode()).hexdigest()[:12]
-                application_id = manual_id or next(iter(aliases.get(canonical, ())), None) or f'auto:{canonical}'
+                matches = aliases.get(canonical, set())
+                port_matches = {
+                    item.id for item in records.values()
+                    if item.type == 'application' and item.runtime and any(
+                        set(process.ports).intersection(existing.ports)
+                        for existing in processes
+                        if existing.name in item.runtime.process_names
+                    )
+                } if process.manager == 'systemd' and process.ports else set()
+                port_match = next(iter(port_matches)) if len(port_matches) == 1 else None
+                application_id = (
+                    manual_id or port_match or
+                    (next(iter(matches)) if len(matches) == 1 else None) or f'auto:{canonical}'
+                )
                 current = records.get(application_id)
                 if current is None:
                     records[application_id] = ApplicationDefinition(
@@ -178,9 +200,14 @@ class DiscoveredApplicationRegistry(ApplicationRegistry):
                     )
                 if not technical:
                     aliases.setdefault(canonical, set()).add(application_id)
+                    association = _association_identity(process.name)
+                    if association and association != canonical:
+                        aliases.setdefault(association, set()).add(application_id)
 
             route_map: list[tuple[NginxRoute, str, re.Pattern[str] | None]] = []
             for route in routes:
+                if route.classification != 'application':
+                    continue
                 manual_match = self.manual_matcher.match(route.path, route.domain)
                 score_by_id: dict[str, float] = {}
                 for process in processes:
@@ -218,11 +245,14 @@ class DiscoveredApplicationRegistry(ApplicationRegistry):
                     continue
 
                 item_type = route.classification
-                if item_type == 'application':
+                if item_type == 'application' and route.static:
+                    item_type = 'application'
+                elif item_type == 'application':
                     item_type = 'orphan_route'
                 raw_name = route.path
-                key = f'{item_type}:{route.domain}:{route.path}:{route.target or ""}'
-                item_id = 'nginx:' + hashlib.sha256(key.encode()).hexdigest()[:16]
+                key = f'{item_type}:{route.domain.casefold()}:{route.path}'
+                prefix = 'auto:static-' if item_type == 'application' else 'nginx:'
+                item_id = prefix + hashlib.sha256(key.encode()).hexdigest()[:16]
                 display_name = (
                     f'Recursos estáticos · {route.domain}' if item_type == 'static_pattern'
                     else f'Padrão técnico · {route.domain}' if item_type == 'technical_pattern'
@@ -232,12 +262,16 @@ class DiscoveredApplicationRegistry(ApplicationRegistry):
                     id=item_id, name=display_name, domains=(route.domain,), routes=(route.path,),
                     sources=('nginx',), type=item_type, raw_name=raw_name,
                     display_name=display_name, correlation_confidence=0.0 if item_type in {'static_pattern', 'technical_pattern'} else 0.3,
-                    correlation_state='pattern_only' if item_type in {'static_pattern', 'technical_pattern'} else 'route_only',
+                    correlation_state=(
+                        'route_only' if item_type == 'application' else
+                        'pattern_only' if item_type in {'static_pattern', 'technical_pattern'} else
+                        'route_only'
+                    ),
                     route_classifications=(route.classification,),
                 )
                 # Orphan literal routes can receive HTTP telemetry. Regexes are only
                 # evaluated for known applications after a safe process correlation.
-                if item_type == 'orphan_route' and route.match_mode not in {'regex', 'regex_ci'}:
+                if item_type in {'application', 'orphan_route'} and route.match_mode not in {'regex', 'regex_ci'}:
                     route_map.append((route, item_id, None))
 
             normalized: dict[str, ApplicationDefinition] = {}
@@ -279,12 +313,12 @@ class DiscoveredApplicationRegistry(ApplicationRegistry):
         values: list[tuple[str, float]] = []
         domain_parts = route.domain.removeprefix('*.').split('.')
         for part in domain_parts[:-1]:
-            alias = identity(part)
+            alias = _association_identity(part)
             if alias and alias not in {'www', 'api', 'www-api'}:
                 values.append((alias, 0.72))
         if route.match_mode not in {'regex', 'regex_ci'}:
             first_path = route.path.strip('/').split('/', 1)[0]
-            alias = identity(first_path)
+            alias = _association_identity(first_path)
             if alias and alias not in {'api', 'assets', 'asset', 'static', 'public'}:
                 values.append((alias, 0.58))
         return tuple(values)
