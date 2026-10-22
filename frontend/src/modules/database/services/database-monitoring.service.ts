@@ -6,8 +6,9 @@ import type { DatabaseTimeseries } from '../queries/get-database-timeseries/get-
 import { GetDatabaseTimeseriesQuery } from '../queries/get-database-timeseries/get-database-timeseries.query';
 import type { DatabaseProcesses } from '../queries/get-database-processes/get-database-processes.model';
 import { GetDatabaseProcessesQuery, type DatabaseProcessParameters } from '../queries/get-database-processes/get-database-processes.query';
-import type { DatabaseQueryDigests, DatabaseQueryDigestParameters } from '../queries/get-database-query-digests/get-database-query-digests.model';
+import type { DatabaseQueryDigestDetail, DatabaseQueryDigests, DatabaseQueryDigestParameters } from '../queries/get-database-query-digests/get-database-query-digests.model';
 import { GetDatabaseQueryDigestsQuery } from '../queries/get-database-query-digests/get-database-query-digests.query';
+import { GetDatabaseQueryDigestDetailQuery } from '../queries/get-database-query-digest-detail/get-database-query-digest-detail.query';
 
 export type DatabasePollingEvent<T> =
   | { kind: 'refreshing' }
@@ -29,6 +30,9 @@ export class DatabaseMonitoringService {
   }
   watchQueryDigests(parameters: DatabaseQueryDigestParameters = {}): Observable<DatabasePollingEvent<DatabaseQueryDigests>> {
     return this.poll(() => queriesHandler.handle(new GetDatabaseQueryDigestsQuery(parameters)), 300_000);
+  }
+  getQueryDigestDetail(digest: string): Observable<DatabaseQueryDigestDetail> {
+    return queriesHandler.handle(new GetDatabaseQueryDigestDetailQuery(digest));
   }
 
   private poll<T>(request: () => Observable<T>, interval: number): Observable<DatabasePollingEvent<T>> {

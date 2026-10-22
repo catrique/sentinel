@@ -6,6 +6,11 @@ export interface DatabaseQueryDigestItem {
   query: string;
   statement_type: string;
   transactional: boolean;
+  origin: 'sentinel' | 'unidentified';
+  source_application: string | null;
+  source_identification_method: string;
+  source_confidence: 'high' | 'medium' | 'low' | 'none';
+  endpoint: string;
   high_cost: boolean;
   executions: number;
   timing: { total_ms: number | null; average_ms: number | null; max_ms: number | null };
@@ -14,6 +19,13 @@ export interface DatabaseQueryDigestItem {
   warnings: number | null;
   first_seen: string | null;
   last_seen: string | null;
+  last_execution_at: string | null;
+}
+
+export interface DatabaseQueryDigestDetail {
+  status: DatabaseSectionStatus;
+  message: string;
+  digest: DatabaseQueryDigestItem | null;
 }
 
 export interface DatabaseQueryDigests {
