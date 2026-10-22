@@ -26,3 +26,6 @@ class ApplicationDefinition:
     name: str
     runtime: RuntimeDefinition | None = None
     deployment: DeploymentDefinition | None = None
+    domains: tuple[str, ...] = ()
+    routes: tuple[str, ...] = ()
+    sources: tuple[str, ...] = ()

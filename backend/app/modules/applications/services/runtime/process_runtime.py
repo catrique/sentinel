@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
@@ -17,6 +17,8 @@ class ProcessSnapshot:
     uptime_seconds: int | None
     restart_count: int
     last_start_at: datetime | None
+    manager: str = 'pm2'
+    ports: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +26,7 @@ class RuntimeSnapshot:
     manager: str
     availability: RuntimeAvailability
     processes: tuple[ProcessSnapshot, ...]
+    providers: dict[str, RuntimeAvailability] = field(default_factory=dict)
 
 
 class ProcessRuntime(ABC):

@@ -41,7 +41,7 @@ class GetRecentRequestsQuery(BaseQuery[RecentRequestsResponse]):
         return QueryResult(data=response, total_rows=len(response.items))
 
     def _execute_sync(self) -> RecentRequestsResponse:
-        snapshot = self.repository.refresh()
+        snapshot = self.repository.current()
         return RecentRequestsResponse(
             **response_metadata(snapshot),
             items=(

@@ -17,6 +17,9 @@ htmlcov/
 !frontend/.env.production
 backend/.env
 backend/apps.yml
+backend/*.sqlite3*
+*.sqlite3
+*.sqlite3-*
 
 # Node
 frontend/node_modules/

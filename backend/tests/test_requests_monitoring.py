@@ -398,7 +398,7 @@ class NginxAccessLogRepositoryTests(unittest.TestCase):
         repository.refresh()
         self.write_lines(log_line(status=503))
         snapshot = repository.refresh()
-        self.assertEqual([item.status for item in snapshot.events], [503])
+        self.assertEqual([item.status for item in snapshot.events], [200, 201, 503])
 
     def test_rotation_reopens_replaced_file(self) -> None:
         self.write_lines(log_line(status=200))
@@ -407,7 +407,7 @@ class NginxAccessLogRepositoryTests(unittest.TestCase):
         self.log_path.rename(self.log_path.with_suffix('.jsonl.1'))
         self.write_lines(log_line(status=502))
         snapshot = repository.refresh()
-        self.assertEqual([item.status for item in snapshot.events], [502])
+        self.assertEqual([item.status for item in snapshot.events], [200, 502])
 
     def test_malformed_line_does_not_break_repository(self) -> None:
         self.write_lines(log_line(status=200), '{invalid', log_line(status=204))

@@ -37,7 +37,7 @@ class GetRequestErrorsQuery(BaseQuery[RequestErrorsResponse]):
         return QueryResult(data=response, total_rows=len(response.items))
 
     def _execute_sync(self) -> RequestErrorsResponse:
-        snapshot = self.repository.refresh()
+        snapshot = self.repository.current()
         return RequestErrorsResponse(
             **response_metadata(snapshot),
             items=(

@@ -36,7 +36,7 @@ class GetRequestsTimeseriesQuery(BaseQuery[RequestsTimeseriesResponse]):
         return QueryResult(data=response, total_rows=len(response.buckets))
 
     def _execute_sync(self) -> RequestsTimeseriesResponse:
-        snapshot = self.repository.refresh()
+        snapshot = self.repository.current()
         return RequestsTimeseriesResponse(
             **response_metadata(snapshot),
             period=self.period,

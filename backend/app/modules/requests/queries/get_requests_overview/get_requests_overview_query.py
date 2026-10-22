@@ -36,7 +36,7 @@ class GetRequestsOverviewQuery(BaseQuery[RequestsOverviewResponse]):
         return QueryResult(data=response, total_rows=response.events_loaded)
 
     def _execute_sync(self) -> RequestsOverviewResponse:
-        snapshot = self.repository.refresh()
+        snapshot = self.repository.current()
         return RequestsOverviewResponse(
             **response_metadata(snapshot),
             **(

@@ -40,7 +40,7 @@ class GetEndpointStatisticsQuery(BaseQuery[EndpointStatisticsResponse]):
         return QueryResult(data=response, total_rows=len(response.items))
 
     def _execute_sync(self) -> EndpointStatisticsResponse:
-        snapshot = self.repository.refresh()
+        snapshot = self.repository.current()
         return EndpointStatisticsResponse(
             **response_metadata(snapshot),
             items=(

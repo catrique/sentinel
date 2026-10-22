@@ -81,7 +81,7 @@ class IgnoredRequestPathsTests(unittest.TestCase):
         self.assertEqual(len(restarted.refresh().events), 2)
         self.log_path.write_text(log_line(uri='/sentinel/') + '\n', encoding='utf-8')
         snapshot = restarted.refresh()
-        self.assertEqual(snapshot.events, ())
+        self.assertEqual(len(snapshot.events), 2)
         self.assertTrue(snapshot.telemetry_active)
 
 

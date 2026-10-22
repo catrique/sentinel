@@ -1,0 +1,206 @@
+import json
+import os
+import secrets
+import sqlite3
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from app.agent import destination_url
+from app.core.state_store import StateStore
+from app.core.config import get_settings
+from app.core.security import hash_password
+from app.modules.applications.services.nginx_discovery import (
+    NginxDiscovery, NginxDiscoverySnapshot, NginxRoute,
+)
+from app.modules.applications.services.discovered_application_registry import DiscoveredApplicationRegistry
+from app.modules.applications.services.runtime.process_runtime import ProcessSnapshot, RuntimeSnapshot
+from app.modules.applications.services.runtime.discovered_runtime import CommandRuntime
+from app.modules.requests.repositories.nginx_access_log_repository import (
+    MultiNginxAccessLogRepository, NginxAccessLogRepository,
+)
+from app.modules.requests.services.application_matcher import ApplicationMatcher
+from tests.test_requests_monitoring import log_line, matcher
+
+
+class DurableNginxTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = self.enterContext(TemporaryDirectory())
+        self.log = Path(self.directory) / 'access.log'
+        self.store = StateStore(Path(self.directory) / 'state.sqlite3')
+
+    def repository(self):
+        return NginxAccessLogRepository(True, self.log, 100, matcher(), state_store=self.store)
+
+    def write(self, path='/example-app/items/1', ip='8.8.8.8'):
+        with self.log.open('a', encoding='utf-8') as stream:
+            stream.write(log_line(uri=path, remote_addr=ip) + '\n')
+
+    def test_checkpoint_prevents_duplicate_after_restart(self):
+        self.write()
+        self.repository().refresh()
+        self.assertEqual(self.store.daily('example-app')[-1]['raw_requests'], 1)
+        self.repository().refresh()
+        self.assertEqual(self.store.daily('example-app')[-1]['raw_requests'], 1)
+        self.write('/example-app/health')
+        self.repository().refresh()
+        daily = self.store.daily('example-app')[-1]
+        self.assertEqual(daily['raw_requests'], 2)
+        self.assertEqual(daily['popularity_requests'], 1)
+
+    def test_rename_rotation_reads_old_tail_and_new_file_once(self):
+        self.write()
+        reader = self.repository()
+        reader.refresh()
+        self.write('/example-app/late')
+        self.log.rename(self.log.with_suffix('.log.1'))
+        self.write('/example-app/new')
+        reader.refresh()
+        self.assertEqual(self.store.daily('example-app')[-1]['raw_requests'], 3)
+        self.repository().refresh()
+        self.assertEqual(self.store.daily('example-app')[-1]['raw_requests'], 3)
+
+    def test_restart_after_rotation_catches_up_rotated_file(self):
+        self.write()
+        self.repository().refresh()
+        self.write('/example-app/late')
+        self.log.rename(self.log.with_suffix('.log.1'))
+        self.write('/example-app/new')
+        self.repository().refresh()
+        self.assertEqual(self.store.daily('example-app')[-1]['raw_requests'], 3)
+
+    def test_missing_log_is_distinct_from_zero(self):
+        self.assertEqual(self.repository().refresh().state, 'missing')
+
+    def test_multiple_logs_report_partial_coverage(self):
+        self.write()
+        missing = NginxAccessLogRepository(
+            True, Path(self.directory) / 'missing.log', 100, matcher(), state_store=self.store,
+        )
+        combined = MultiNginxAccessLogRepository([self.repository(), missing], 100)
+        value = combined.refresh()
+        self.assertEqual(value.state, 'partial')
+        self.assertEqual(len(value.events), 1)
+        self.assertTrue(value.truncated)
+
+    def test_remote_snapshot_is_durable_and_replay_cannot_rewind(self):
+        host_id = 'remote-1'
+        self.store.put_remote_host(host_id, 'new', '2026-10-22T12:00:00+00:00', {'value': 2})
+        self.store.put_remote_host(host_id, 'old', '2026-10-22T11:00:00+00:00', {'value': 1})
+        self.assertEqual(StateStore(self.store.path).remote_hosts()[0]['payload']['value'], 2)
+
+    def test_sqlite_failure_retries_from_durable_checkpoint(self):
+        reader = self.repository()
+        self.write()
+        with patch.object(self.store, 'ingest_log', side_effect=sqlite3.OperationalError('full')):
+            self.assertEqual(reader.refresh().state, 'storage_error')
+        self.assertEqual(reader.refresh().state, 'available')
+        self.assertEqual(self.store.daily('example-app')[-1]['raw_requests'], 1)
+
+
+class DiscoveryTests(unittest.TestCase):
+    def test_nginx_domain_route_and_port(self):
+        routes, logs = NginxDiscovery.parse('''
+            server { server_name app.example.test;
+              location /api/ { proxy_pass http://127.0.0.1:3000; }
+              access_log /var/log/nginx/sentinel.log sentinel_json;
+            }
+        ''')
+        self.assertEqual((routes[0].domain, routes[0].path, routes[0].port),
+                         ('app.example.test', '/api/', 3000))
+        self.assertIn(Path('/var/log/nginx/sentinel.log'), logs)
+
+    def test_docker_discovery_does_not_require_socket_privileges(self):
+        runtime = CommandRuntime('docker', [])
+        value = runtime._parse(json.dumps({
+            'Names': 'api', 'State': 'running', 'Ports': '0.0.0.0:3000->3000/tcp'
+        }))
+        self.assertEqual(value.processes[0].name, 'api')
+        self.assertEqual(value.processes[0].ports, (3000,))
+        remapped = runtime._parse(json.dumps({
+            'Names': 'api', 'State': 'running', 'Ports': '0.0.0.0:8080->3000/tcp'
+        }))
+        self.assertEqual(remapped.processes[0].ports, (3000, 8080))
+
+    def test_agent_requires_https(self):
+        with self.assertRaises(ValueError):
+            destination_url('http://central.example.test')
+        self.assertEqual(destination_url('https://central.example.test'),
+                         'https://central.example.test/api/agent/snapshots')
+
+    def test_port_correlation_merges_route_and_process(self):
+        runtime = type('Runtime', (), {'snapshot': lambda self: RuntimeSnapshot(
+            'mixed', 'available', (
+                ProcessSnapshot('web-api', 123, 'online', None, None, None, 0, None,
+                                'pm2', (3000,)),
+                ProcessSnapshot('sshd', 456, 'online', None, None, None, 0, None,
+                                'systemd'),
+            ), {'pm2': 'available', 'systemd': 'available'},
+        )})()
+        nginx = type('Nginx', (), {'snapshot': lambda self: NginxDiscoverySnapshot(
+            'available', (NginxRoute('web.example.test', '/', 'http://127.0.0.1:3000', 3000),), ()
+        )})()
+        registry = DiscoveredApplicationRegistry(runtime, nginx, {'applications': []})
+        applications = registry.list()
+        self.assertEqual(len(applications), 1)
+        self.assertEqual(applications[0].routes, ('/',))
+        self.assertEqual(registry.match('/', 'web.example.test').application_id,
+                         applications[0].id)
+
+
+class AgentEndpointTests(unittest.TestCase):
+    def test_ingest_requires_agent_token_and_hosts_require_jwt(self):
+        from app.main import create_app
+
+        password = secrets.token_urlsafe(24)
+        token = secrets.token_urlsafe(48)
+        with TemporaryDirectory() as directory:
+            environment = {
+                'SENTINEL_NODE_NAME': 'central', 'SENTINEL_ENVIRONMENT': 'test',
+                'SENTINEL_USERNAME': 'tester',
+                'SENTINEL_PASSWORD_HASH': hash_password(password),
+                'SENTINEL_SECRET_KEY': secrets.token_urlsafe(48),
+                'SENTINEL_AGENT_TOKEN': token,
+                'SENTINEL_STATE_DB_PATH': str(Path(directory) / 'state.sqlite3'),
+                'SENTINEL_ALLOWED_CLIENT_IPS': '127.0.0.1',
+                'SENTINEL_ALLOWED_HOSTS': 'localhost',
+                'SENTINEL_MYSQL_ENABLED': 'false',
+                'SENTINEL_NGINX_ENABLED': 'false',
+            }
+            with patch.dict(os.environ, environment):
+                get_settings.cache_clear()
+                try:
+                    with TestClient(create_app(), base_url='http://localhost',
+                                    client=('127.0.0.1', 12345)) as client:
+                        payload = {'host_id': 'agent-1', 'hostname': 'remote',
+                                   'observed_at': datetime.now(timezone.utc).isoformat(),
+                                   'system': {'cpu_percent': 5}, 'applications': []}
+                        self.assertEqual(client.post('/api/agent/snapshots', json=payload).status_code, 401)
+                        self.assertEqual(client.post('/api/agent/snapshots', json=payload,
+                                         headers={'Authorization': f'Bearer {token}'}).status_code, 204)
+                        self.assertEqual(client.get('/api/hosts').status_code, 401)
+                        login = client.post('/api/auth/token', json={
+                            'username': 'tester', 'password': password,
+                        })
+                        headers = {'Authorization': f"Bearer {login.json()['access_token']}"}
+                        hosts = client.get('/api/hosts', headers=headers)
+                        self.assertEqual(hosts.status_code, 200)
+                        self.assertIn('agent-1', [item['id'] for item in hosts.json()['items']])
+                        self.assertEqual(client.get('/api/overview', headers=headers).status_code, 200)
+                        self.assertEqual(client.get('/api/diagnostics/collectors', headers=headers).status_code, 200)
+                        self.assertEqual(client.get('/api/applications/ranking', headers=headers).status_code, 200)
+                        mysql = client.get('/api/database/overview', headers=headers)
+                        self.assertEqual(mysql.status_code, 200)
+                        self.assertEqual(mysql.json()['status'], 'disabled')
+                        self.assertEqual(client.get('/api/database/query-digests', headers=headers).status_code, 200)
+                        self.assertEqual(client.get('/api/database/schemas', headers=headers).status_code, 404)
+                finally:
+                    get_settings.cache_clear()
+
+
+if __name__ == '__main__':
+    unittest.main()

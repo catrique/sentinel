@@ -336,7 +336,7 @@ class ApplicationsEndpointsTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/applications').status_code, 401)
         response = self.client.get('/api/applications', headers=self.headers)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()['items'][0]['status'], 'not_monitored')
+        self.assertEqual(response.json()['items'][0]['status'], 'unknown')
         detail = self.client.get('/api/applications/example', headers=self.headers)
         self.assertEqual(detail.status_code, 200)
         self.assertIn('http', detail.json())

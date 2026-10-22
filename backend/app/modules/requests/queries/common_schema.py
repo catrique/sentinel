@@ -16,6 +16,9 @@ class CollectionAvailability(BaseModel):
         'missing',
         'inaccessible',
         'empty',
+        'partial',
+        'pending',
+        'storage_error',
     ]
     message: str
 
@@ -28,6 +31,7 @@ class RequestsResponseBase(BaseModel):
     coverage_start: datetime | None
     coverage_end: datetime | None
     last_ingest_at: datetime | None
+    last_checked_at: datetime | None = None
     events_loaded: int = Field(ge=0)
     truncated: bool
 
@@ -39,6 +43,9 @@ AVAILABILITY_MESSAGES = {
     'missing': 'Arquivo de acesso não encontrado.',
     'inaccessible': 'Arquivo de acesso sem permissão de leitura.',
     'empty': 'Nenhuma requisição disponível no log.',
+    'partial': 'Alguns logs Nginx indisponíveis; cobertura parcial.',
+    'pending': 'Aguardando primeira coleta do log Nginx.',
+    'storage_error': 'Falha ao persistir checkpoint e agregados.',
 }
 
 
@@ -46,6 +53,9 @@ def response_metadata(snapshot: RepositorySnapshot) -> dict:
     telemetry_status = {
         'available': 'active',
         'empty': 'active',
+        'partial': 'active',
+        'pending': 'unavailable',
+        'storage_error': 'unavailable',
         'disabled': 'disabled',
         'not_configured': 'not_configured',
         'missing': 'unavailable',
@@ -62,6 +72,7 @@ def response_metadata(snapshot: RepositorySnapshot) -> dict:
         'coverage_start': snapshot.coverage_start,
         'coverage_end': snapshot.coverage_end,
         'last_ingest_at': snapshot.last_ingest_at,
+        'last_checked_at': snapshot.last_checked_at,
         'events_loaded': len(snapshot.events),
         'truncated': snapshot.truncated,
     }

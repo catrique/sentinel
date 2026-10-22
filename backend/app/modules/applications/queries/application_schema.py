@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 ApplicationStatus = Literal[
-    'online', 'degraded', 'offline', 'not_monitored', 'unavailable'
+    'online', 'degraded', 'offline', 'unknown', 'not_monitored', 'unavailable'
 ]
 TrafficStatus = Literal['active', 'idle', 'unavailable']
 RequestTelemetryStatus = Literal['active', 'disabled', 'unavailable', 'not_configured']
@@ -14,6 +14,10 @@ ProcessStatus = Literal['online', 'offline', 'errored', 'not_found', 'unavailabl
 class ApplicationSummary(BaseModel):
     id: str
     name: str
+    host_id: str | None = None
+    domains: list[str] = Field(default_factory=list)
+    routes: list[str] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
     status: ApplicationStatus
     runtime_status: ApplicationStatus
     traffic_status: TrafficStatus
@@ -22,6 +26,9 @@ class ApplicationSummary(BaseModel):
     memory_bytes: int | None = Field(default=None, ge=0)
     requests_today: int | None = Field(default=None, ge=0)
     requests_last_hour: int | None = Field(default=None, ge=0)
+    requests_last_7_days: int | None = Field(default=None, ge=0)
+    popularity_requests_last_7_days: int | None = Field(default=None, ge=0)
+    daily_requests: list[dict] = Field(default_factory=list)
     unique_ips_today: int | None = Field(default=None, ge=0)
     average_ms: float | None = Field(default=None, ge=0)
     p90_ms: float | None = Field(default=None, ge=0)
@@ -43,6 +50,13 @@ class ApplicationSummary(BaseModel):
 
 class ApplicationsResponse(BaseModel):
     items: list[ApplicationSummary]
+
+
+class ApplicationRankingResponse(BaseModel):
+    period_days: int = 7
+    telemetry_status: RequestTelemetryStatus
+    most_used: list[ApplicationSummary]
+    least_used: list[ApplicationSummary]
 
 
 class ApplicationProcess(BaseModel):
@@ -134,3 +148,4 @@ class ApplicationDetail(ApplicationSummary):
     endpoints: list[ApplicationEndpoint]
     slowest_endpoints: list[ApplicationEndpoint]
     top_errors: list[ApplicationError]
+    availability_events: list[dict] = Field(default_factory=list)

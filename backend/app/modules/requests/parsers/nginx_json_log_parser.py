@@ -44,7 +44,7 @@ class NginxJsonLogParser:
             # The dedicated Nginx format intentionally omits forwarded headers,
             # host, query strings, referer and user-agent.
             forwarded_for=None,
-            host='',
+            host=self._optional_string(payload.get('host')) or '',
             method=self._required_string(payload, 'method').upper(),
             uri=self._required_string(payload, 'uri'),
             request_uri=None,

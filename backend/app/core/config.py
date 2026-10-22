@@ -1,5 +1,4 @@
 import logging
-import re
 from functools import lru_cache
 from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
@@ -36,13 +35,20 @@ class Settings(BaseSettings):
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=9000, ge=1, le=65535)
     system_disk_path: Path | None = None
-    nginx_enabled: bool = False
+    nginx_enabled: bool = True
     nginx_access_log: Path | None = None
+    nginx_config_dir: Path = Path('/etc/nginx')
     nginx_max_events: int = Field(default=200_000, ge=1, le=1_000_000)
+    nginx_sample_interval_seconds: float = Field(default=15, ge=1, le=300)
+    state_db_path: Path = Path('sentinel-state.sqlite3')
+    central_url: str | None = None
+    agent_token: SecretStr = SecretStr('')
+    agent_push_interval_seconds: float = Field(default=30, ge=5, le=3600)
+    system_sample_interval_seconds: float = Field(default=5, ge=1, le=300)
     application_process_sample_interval_seconds: float = Field(
-        default=2,
-        ge=0.5,
-        le=60,
+        default=15,
+        ge=1,
+        le=300,
     )
     mysql_enabled: bool = False
     mysql_host: str = '127.0.0.1'
@@ -50,14 +56,13 @@ class Settings(BaseSettings):
     mysql_user: str = 'sentinel_monitor'
     mysql_password: SecretStr = SecretStr('')
     mysql_connect_timeout: int = Field(default=3, ge=1, le=30)
-    mysql_sample_interval_seconds: float = Field(default=5, ge=1, le=300)
+    mysql_sample_interval_seconds: float = Field(default=60, ge=1, le=3600)
+    mysql_ranking_interval_seconds: float = Field(default=300, ge=1, le=86400)
+    mysql_cost_threshold_ms: float = Field(default=500, gt=0)
     mysql_process_names: Annotated[tuple[str, ...], NoDecode] = (
         'mysqld',
         'mariadbd',
     )
-    mysql_metadata_view: str | None = None
-    mysql_column_metadata_view: str | None = None
-    mysql_index_metadata_view: str | None = None
     username: str
     password_hash: SecretStr = Field(min_length=1)
     secret_key: SecretStr = Field(min_length=32)
@@ -87,21 +92,6 @@ class Settings(BaseSettings):
     @classmethod
     def parse_string_lists(cls, value: Any) -> tuple[str, ...]:
         return parse_csv(value)
-
-    @field_validator(
-        'mysql_metadata_view',
-        'mysql_column_metadata_view',
-        'mysql_index_metadata_view',
-        mode='before',
-    )
-    @classmethod
-    def validate_mysql_metadata_view(cls, value: Any) -> str | None:
-        if value is None or (isinstance(value, str) and not value.strip()):
-            return None
-        normalized = str(value).strip()
-        if not re.fullmatch(r'[A-Za-z0-9_$]+\.[A-Za-z0-9_$]+', normalized):
-            raise ValueError('Use schema.view sem crases, espaços ou caracteres especiais.')
-        return normalized
 
     @field_validator('allowed_origins')
     @classmethod
@@ -145,7 +135,7 @@ def load_apps_config(config_path: Path) -> dict[str, Any]:
         resolved_path = PROJECT_ROOT / resolved_path
 
     if not resolved_path.is_file():
-        logger.warning("Arquivo de aplicações não encontrado em %s; continuando sem aplicações.", resolved_path)
+        logger.info("Associações manuais ausentes em %s; descoberta automática ativa.", resolved_path)
         return {"applications": []}
 
     try:

@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
+from app.core.state_store import StateStore
 from app.modules.applications.entities.application import ApplicationDefinition
 from app.modules.applications.queries.application_schema import (
     ApplicationDetail,
@@ -44,17 +45,23 @@ class ApplicationMonitoringService:
         pm2_runtime: ProcessRuntime,
         process_metrics_sampler: ApplicationProcessMetricsSampler,
         requests_repository: NginxAccessLogRepository,
+        state_store: StateStore | None = None,
     ) -> None:
         self.registry = registry
         self.pm2_runtime = pm2_runtime
         self.process_metrics_sampler = process_metrics_sampler
         self.requests_repository = requests_repository
+        self.state_store = state_store
 
     def list_applications(self) -> list[ApplicationSummary]:
         applications = self.registry.list()
         runtime = self._runtime_snapshot(applications)
         process_metrics = self.process_metrics_sampler.snapshot()
-        requests = self.requests_repository.refresh()
+        requests = (
+            self.requests_repository.current()
+            if hasattr(self.requests_repository, 'current')
+            else self.requests_repository.refresh()
+        )
         return [
             self._summary(application, runtime, process_metrics, requests)
             for application in applications
@@ -66,7 +73,11 @@ class ApplicationMonitoringService:
             return None
         runtime = self._runtime_snapshot((application,))
         process_metrics = self.process_metrics_sampler.snapshot()
-        requests = self.requests_repository.refresh()
+        requests = (
+            self.requests_repository.current()
+            if hasattr(self.requests_repository, 'current')
+            else self.requests_repository.refresh()
+        )
         summary = self._summary(application, runtime, process_metrics, requests)
         processes, manager = self._application_processes(
             application,
@@ -172,6 +183,9 @@ class ApplicationMonitoringService:
                 for item in slowest_endpoints
             ],
             top_errors=[ApplicationError(**self._error_dict(item)) for item in errors],
+            availability_events=(
+                self.state_store.availability(application.id) if self.state_store else []
+            ),
         )
 
     def _summary(
@@ -199,7 +213,19 @@ class ApplicationMonitoringService:
             else RequestStatistics.unavailable_application_telemetry()
         )
         latency = statistics['latency']
+        daily = self.state_store.daily(application.id) if self.state_store else []
         last_access = statistics['last_access_at']
+        if self.state_store and (stored_last := self.state_store.last_access(application.id)):
+            last_access = max(last_access, stored_last) if last_access else stored_last
+        today = datetime.now(timezone.utc).date().isoformat()
+        today_aggregate = next((row for row in daily if row['day'] == today), None)
+        today_requests = today_aggregate['raw_requests'] if today_aggregate else (0 if requests.telemetry_active else None)
+        today_client_errors = today_aggregate['http_4xx'] if today_aggregate else (0 if requests.telemetry_active else None)
+        today_server_errors = today_aggregate['http_5xx'] if today_aggregate else (0 if requests.telemetry_active else None)
+        today_average_ms = (
+            round(today_aggregate['latency_total_ms'] / today_aggregate['latency_count'], 2)
+            if today_aggregate and today_aggregate['latency_count'] else None
+        )
         cpu_values = [
             process.cpu_percent
             for process in processes
@@ -213,22 +239,37 @@ class ApplicationMonitoringService:
         return ApplicationSummary(
             id=application.id,
             name=application.name,
+            host_id=self.state_store.host_id() if self.state_store else None,
+            domains=list(application.domains),
+            routes=list(application.routes),
+            sources=list(application.sources),
             status=runtime_status,
             runtime_status=runtime_status,
             traffic_status=self._traffic_status(requests, last_access),
             request_telemetry_status=telemetry_status,
             cpu_percent=round(sum(cpu_values), 2) if cpu_values else None,
             memory_bytes=sum(memory_values) if memory_values else None,
-            requests_today=statistics['requests_today'],
+            requests_today=today_requests if self.state_store else statistics['requests_today'],
             requests_last_hour=statistics['requests_last_hour'],
+            requests_last_7_days=sum(row['raw_requests'] for row in daily) if daily else None,
+            popularity_requests_last_7_days=sum(row['popularity_requests'] for row in daily) if daily else None,
+            daily_requests=[{
+                'day': row['day'], 'raw_requests': row['raw_requests'],
+                'popularity_requests': row['popularity_requests'],
+                'http_4xx': row['http_4xx'], 'http_5xx': row['http_5xx'],
+            } for row in daily],
             unique_ips_today=statistics['unique_ips_today'],
-            average_ms=latency['average_ms'],
+            average_ms=today_average_ms if self.state_store else latency['average_ms'],
             p90_ms=latency['p90_ms'],
             p95_ms=latency['p95_ms'],
             p99_ms=latency['p99_ms'],
-            client_errors=statistics['status_4xx'],
-            server_errors=statistics['status_5xx'],
-            error_rate_percent=statistics['error_rate_percent'],
+            client_errors=today_client_errors if self.state_store else statistics['status_4xx'],
+            server_errors=today_server_errors if self.state_store else statistics['status_5xx'],
+            error_rate_percent=(
+                round((today_client_errors + today_server_errors) / today_requests * 100, 2)
+                if today_requests and today_client_errors is not None and today_server_errors is not None
+                else 0 if today_requests == 0 else None
+            ) if self.state_store else statistics['error_rate_percent'],
             restart_count=sum(process.restart_count for process in processes),
             last_access_at=last_access,
             last_access_ip=statistics['last_access_ip'],
@@ -252,21 +293,26 @@ class ApplicationMonitoringService:
         definition = application.runtime
         if definition is None:
             return (), None
-        if definition.type != 'pm2' or runtime.availability == 'unavailable':
+        availability = runtime.providers.get(definition.type, runtime.availability)
+        if availability == 'unavailable':
             return (
                 tuple(self._missing_process(name, 'unavailable') for name in definition.process_names),
                 definition.type,
             )
         selected: list[ProcessSnapshot] = []
         for name in definition.process_names:
-            matches = [process for process in runtime.processes if process.name == name]
+            matches = [
+                process for process in runtime.processes
+                if process.name == name
+                and (definition.type == 'mixed' or process.manager == definition.type)
+            ]
             selected.extend(
                 self._with_process_metrics(process, process_metrics)
                 for process in matches
             )
             if not matches:
                 selected.append(self._missing_process(name, 'not_found'))
-        return tuple(selected), runtime.manager
+        return tuple(selected), definition.type
 
     @staticmethod
     def _with_process_metrics(
@@ -289,9 +335,9 @@ class ApplicationMonitoringService:
         processes: tuple[ProcessSnapshot, ...],
     ) -> ApplicationStatus:
         if application.runtime is None:
-            return 'not_monitored'
-        if application.runtime.type != 'pm2' or runtime.availability == 'unavailable':
-            return 'unavailable'
+            return 'unknown'
+        if runtime.providers.get(application.runtime.type, runtime.availability) == 'unavailable':
+            return 'unknown'
         online = sum(process.status == 'online' for process in processes)
         if online == len(processes) and processes:
             return 'online'
@@ -316,6 +362,9 @@ class ApplicationMonitoringService:
         return {
             'available': 'active',
             'empty': 'active',
+            'partial': 'active',
+            'pending': 'unavailable',
+            'storage_error': 'unavailable',
             'disabled': 'disabled',
             'not_configured': 'not_configured',
             'missing': 'unavailable',
@@ -336,10 +385,11 @@ class ApplicationMonitoringService:
         self, applications: tuple[ApplicationDefinition, ...]
     ) -> RuntimeSnapshot:
         if any(
-            application.runtime is not None and application.runtime.type == 'pm2'
+            application.runtime is not None
             for application in applications
         ):
-            return self.pm2_runtime.snapshot()
+            return (self.pm2_runtime.current() if hasattr(self.pm2_runtime, 'current')
+                    else self.pm2_runtime.snapshot())
         return RuntimeSnapshot('pm2', 'unavailable', ())
 
     @staticmethod

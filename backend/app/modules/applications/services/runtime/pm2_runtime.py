@@ -41,6 +41,10 @@ class Pm2Runtime(ProcessRuntime):
             self._cached_at = now
             return snapshot
 
+    def current(self) -> RuntimeSnapshot:
+        with self._lock:
+            return self._cached or RuntimeSnapshot('pm2', 'unavailable', ())
+
     def _collect(self) -> RuntimeSnapshot:
         executable = shutil.which('pm2')
         # Windows PM2 launchers are batch files and require a shell. Observability
@@ -100,6 +104,9 @@ class Pm2Runtime(ProcessRuntime):
             max(0, int((now - started_at).total_seconds())) if started_at else None
         )
         pid = cls._integer(item.get('pid'))
+        public_environment = environment.get('env')
+        public_environment = public_environment if isinstance(public_environment, dict) else {}
+        port = cls._integer(public_environment.get('PORT') or environment.get('port'))
         return ProcessSnapshot(
             name=name.strip(),
             pid=pid if pid and pid > 0 else None,
@@ -111,6 +118,8 @@ class Pm2Runtime(ProcessRuntime):
             uptime_seconds=uptime_seconds,
             restart_count=max(0, cls._integer(environment.get('restart_time')) or 0),
             last_start_at=started_at,
+            manager='pm2',
+            ports=(port,) if port is not None and 1 <= port <= 65535 else (),
         )
 
     @staticmethod

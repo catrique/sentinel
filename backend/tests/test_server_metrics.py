@@ -20,6 +20,7 @@ from app.modules.server.queries.get_server_overview.get_server_overview_query im
     GetServerOverviewQuery,
 )
 from app.modules.server.services.system_metrics_sampler import SystemMetricsSampler
+from app.modules.server.services.top_processes_sampler import TopProcessesSampler
 from app.shared.cqrs.error_code import ErrorCode
 
 
@@ -260,7 +261,15 @@ class ServerMetricsEndpointTests(unittest.TestCase):
         self.enterContext(
             patch(
                 'app.main.SystemMetricsSampler',
-                side_effect=lambda collector: SystemMetricsSampler(collector, 0.02),
+                side_effect=lambda collector, **kwargs: SystemMetricsSampler(collector, 0.02),
+            )
+        )
+        self.enterContext(
+            patch(
+                'app.main.TopProcessesSampler',
+                side_effect=lambda collector, interval_seconds=15: TopProcessesSampler(
+                    collector, interval_seconds=60
+                ),
             )
         )
         application = self.create_app()
@@ -273,7 +282,12 @@ class ServerMetricsEndpointTests(unittest.TestCase):
             )
         )
         self.sampler: SystemMetricsSampler = application.state.system_metrics_sampler
+        self.top_processes_sampler: TopProcessesSampler = application.state.top_processes_sampler
         wait_for_snapshot(self.sampler)
+        deadline = time.monotonic() + 15
+        while self.top_processes_sampler.current() is None and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self.assertIsNotNone(self.top_processes_sampler.current())
 
     def authorization_headers(self) -> dict[str, str]:
         response = self.client.post(
@@ -345,12 +359,12 @@ class ServerMetricsEndpointTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 422)
 
-    def test_inaccessible_processes_do_not_break_endpoint(self) -> None:
-        inaccessible = unittest.mock.Mock()
-        inaccessible.cpu_percent.side_effect = psutil.AccessDenied(pid=123)
-        with patch.object(psutil, 'process_iter', return_value=[inaccessible]):
+    def test_process_endpoint_reads_cached_snapshot(self) -> None:
+        expected = [item.model_dump(mode='json') for item in self.top_processes_sampler.current()]
+        with patch.object(psutil, 'process_iter', side_effect=AssertionError('request triggered process scan')) as scan:
             response = self.client.get(
                 '/api/server/processes', headers=self.authorization_headers()
             )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), [])
+        self.assertEqual(response.json(), expected[:10])
+        scan.assert_not_called()

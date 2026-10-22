@@ -42,7 +42,7 @@ class ApplicationMatcher:
                     )
         return cls(tuple(rules))
 
-    def match(self, path: str) -> ApplicationMatch:
+    def match(self, path: str, host: str = '') -> ApplicationMatch:
         for rule in self.rules:
             if path.startswith(rule.path_prefix):
                 return ApplicationMatch(rule.application_id, rule.application_name)
