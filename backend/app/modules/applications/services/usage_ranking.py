@@ -6,7 +6,7 @@ from app.modules.applications.services.usage_kind import usage_kind
 
 def rank_usage(applications: list[ApplicationDefinition], usage: dict[str, dict],
                coverage: dict, source_active: bool, sort_by: str, limit: int = 10,
-               historically_observed_ids: set[str] | None = None) -> dict:
+               historically_observed_ids: set[str] | None = None, allow_partial: bool = False) -> dict:
     eligible = []
     zero_evidence: set[str] = set()
     kinds = {'web': 0, 'api': 0, 'worker': 0, 'infrastructure': 0, 'unknown': 0}
@@ -38,7 +38,7 @@ def rank_usage(applications: list[ApplicationDefinition], usage: dict[str, dict]
     effective_sort = sort_by
     if sort_by == 'reach' and not any(item['reach_estimate'] is not None for item in positives):
         effective_sort = 'requests'
-    rankable = [item for item in positives if source_active and coverage['sufficient'] and
+    rankable = [item for item in positives if source_active and (coverage['sufficient'] or allow_partial) and
                 (effective_sort != 'reach' or item['reach_estimate'] is not None)]
     insufficient = [item for item in positives if item not in rankable]
     if source_active and coverage['sufficient']:

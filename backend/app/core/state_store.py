@@ -377,17 +377,24 @@ class StateStore:
             connection.execute('INSERT OR IGNORE INTO telemetry_observation(source_set, bucket) VALUES (?, ?)',
                                (source_set, bucket))
 
-    def telemetry_observation_coverage(self, days: int, now: datetime | None = None,
+    def telemetry_observation_coverage(self, days: int | None, now: datetime | None = None,
                                        source_set: str = 'default') -> dict:
-        if days not in (1, 7, 30):
+        if days not in (None, 1, 7, 30):
             raise ValueError('Unsupported coverage window')
         now = now or datetime.now(timezone.utc)
         if now.tzinfo is None:
             raise ValueError('Coverage timestamp must include a timezone')
         now = now.astimezone(timezone.utc)
-        start_day = now.astimezone(REPORT_TIME_ZONE).date() - timedelta(days=days - 1)
-        start = datetime.combine(start_day, datetime.min.time(), REPORT_TIME_ZONE).astimezone(timezone.utc)
         current_bucket = now.replace(minute=now.minute // 5 * 5, second=0, microsecond=0)
+        if days is None:
+            with self._lock, self._connect() as connection:
+                first = connection.execute('SELECT MIN(bucket) FROM telemetry_observation WHERE source_set=?',
+                                           (source_set,)).fetchone()[0]
+            start = datetime.fromisoformat(first) if first else current_bucket
+            start_day = start.astimezone(REPORT_TIME_ZONE).date()
+        else:
+            start_day = now.astimezone(REPORT_TIME_ZONE).date() - timedelta(days=days - 1)
+            start = datetime.combine(start_day, datetime.min.time(), REPORT_TIME_ZONE).astimezone(timezone.utc)
         expected = max(1, int((current_bucket - start).total_seconds() // 300) + 1)
         with self._lock, self._connect() as connection:
             count, first, last = connection.execute(
@@ -406,15 +413,22 @@ class StateStore:
             'storage_retention_days': self.hourly_retention_days,
             'first_observed_at': first,
             'last_observed_at': last,
+            'last_collection_at': last,
             'sufficient': bool(self.hourly_retention_days >= days and ratio >= 0.95 and first_at and last_at
                                and first_at <= start + timedelta(minutes=15)
-                               and last_at >= current_bucket - timedelta(minutes=10)),
+                               and last_at >= current_bucket - timedelta(minutes=10)) if days else bool(first_at and last_at),
         }
 
-    def usage_by_application(self, days: int = 30, application_ids: set[str] | None = None) -> dict[str, dict]:
+    def usage_by_application(self, days: int | None = 30, application_ids: set[str] | None = None,
+                             since: datetime | None = None) -> dict[str, dict]:
         if application_ids is not None and not application_ids:
             return {}
-        start = (datetime.fromisoformat(reporting_today()).date() - timedelta(days=days - 1)).isoformat()
+        if since is not None:
+            start = local_day(since)
+        elif days is None:
+            start = '0001-01-01'
+        else:
+            start = (datetime.fromisoformat(reporting_today()).date() - timedelta(days=days - 1)).isoformat()
         ids = tuple(sorted(application_ids)) if application_ids is not None else ()
         filter_sql = f" AND application_id IN ({','.join('?' for _ in ids)})" if ids else ''
         with self._lock, self._connect() as connection:

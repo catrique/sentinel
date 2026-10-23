@@ -21,7 +21,7 @@ import styles from './DashboardPage.module.css';
 type TrafficCoverage = { period_start_local: string; first_observed_hour: string | null; last_access_at: string | null; partial: boolean };
 type UsageEntry = { application_id: string; display_name: string; usage_kind: 'web' | 'api'; reach_estimate: number | null; requests: number; technical_excluded: number; active_days: number };
 type UsageRanking = { sort_by: 'reach' | 'requests' | 'days'; reach_fallback: boolean; most_used: UsageEntry[]; least_used: UsageEntry[]; no_use_observed: UsageEntry[]; insufficient_data: UsageEntry[]; usage_kinds: Record<string, number> };
-type UsageCoverage = { window_minutes: number; observed_minutes: number; coverage_ratio: number; first_observed_at: string | null; sufficient: boolean };
+type UsageCoverage = { window_minutes: number; observed_minutes: number; coverage_ratio: number; first_observed_at: string | null; last_collection_at: string | null; sufficient: boolean };
 
 type ManagementHistory = {
   requests: { day: string; requests: number; raw_requests: number; errors_5xx: number }[];
@@ -31,7 +31,8 @@ type ManagementHistory = {
   incidents: { application_id: string; started_at: string; recovered_at: string | null; duration_seconds: number | null }[];
   application_ranking: { application_id: string; display_name: string; requests: number; errors_5xx: number }[];
   least_used_applications: { application_id: string; display_name: string; requests: number; errors_5xx: number }[];
-  utilization_period_days?: 1 | 7 | 30;
+  utilization_period_days?: 0 | 1 | 7 | 30;
+  utilization_requested_period_days?: 0 | 1 | 7 | 30;
   utilization_coverage?: UsageCoverage;
   utilization_ranking?: UsageRanking;
   host_history: Record<string, { period_start: string; average: number; maximum: number }[]>;
@@ -45,7 +46,7 @@ const labels: Record<string, string> = {
 
 export function DashboardPage() {
   const [mode, setMode] = useState<'managerial' | 'technical'>('managerial');
-  const [usageDays, setUsageDays] = useState<1 | 7 | 30>(30);
+  const [usageDays, setUsageDays] = useState<0 | 1 | 7 | 30>(30);
   const [usageSort, setUsageSort] = useState<'reach' | 'requests' | 'days'>('reach');
   const [history, setHistory] = useState<ManagementHistory | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -114,11 +115,11 @@ export function DashboardPage() {
           </Panel>}
           <Panel title='Utilização das aplicações' description='Alcance estimado, requisições relevantes e dias com atividade.'>
             <div className={styles.usageControls}>
-              <label>Período<select value={usageDays} onChange={(event) => setUsageDays(Number(event.target.value) as 1 | 7 | 30)}><option value={1}>Hoje</option><option value={7}>7 dias</option><option value={30}>30 dias</option></select></label>
+              <label>Período<select value={usageDays} onChange={(event) => setUsageDays(Number(event.target.value) as 0 | 1 | 7 | 30)}><option value={0}>Desde o início da coleta</option><option value={1}>Hoje</option><option value={7}>7 dias</option><option value={30}>30 dias</option></select></label>
               <label>Ordenar<select value={usageSort} onChange={(event) => setUsageSort(event.target.value as 'reach' | 'requests' | 'days')}><option value='reach'>Alcance</option><option value='requests'>Requisições</option><option value='days'>Dias ativos</option></select></label>
             </div>
-            <p className={styles.usageNote}>{usageCoverage ? `Coleta desde ${usageCoverage.first_observed_at ? formatDateTime(usageCoverage.first_observed_at) : 'sem observação'} · ${Math.round(usageCoverage.coverage_ratio * 100)}% das amostras de legibilidade em ${Math.round(usageCoverage.window_minutes / 60)} h.` : 'Cobertura ainda indisponível.'} {usage?.reach_fallback ? 'Alcance indisponível; ordenação por requisições.' : ''} Endereços distintos não identificam pessoas. Métricas internas do Sentinel são excluídas.</p>
-            {usage?.most_used.length ? <div className={styles.usageRanking}>{usage.most_used.map((item) => <Link to={`/applications/${item.application_id}`} key={item.application_id}><span className={styles.usageName}>{item.display_name}<small>{item.usage_kind === 'api' ? 'API' : 'Web'}</small></span><span className={styles.usageBar}><i style={{ width: `${Math.max(2, usageValue(item) / maxUsage * 100)}%` }} /></span><span className={styles.usageMetrics}><strong>{item.reach_estimate?.toLocaleString('pt-BR') ?? '—'} alcance est.</strong><small>{item.requests.toLocaleString('pt-BR')} req. · {item.active_days} d</small></span></Link>)}</div> : <EmptyState title='Sem ranking comparável' description='Confira a cobertura da janela ou selecione um período mais curto. Agregados anteriores à observação contínua não comprovam a janela inteira.' />}
+            <p className={styles.usageNote}>{history?.utilization_period_days === 0 && usageDays !== 0 ? 'Dados parciais: período solicitado ainda sem cobertura suficiente; exibindo desde o início da coleta. ' : usageCoverage?.sufficient ? 'Cobertura suficiente para a janela selecionada. ' : 'Dados parciais. '}{usageCoverage?.first_observed_at ? `Monitoramento iniciado em ${formatDateTime(usageCoverage.first_observed_at)}.` : 'Aguardando a primeira coleta.'} {usageCoverage?.last_collection_at ? `Última coleta: ${formatDateTime(usageCoverage.last_collection_at)}.` : ''} {usageCoverage ? `Cobertura da janela: ${Math.round(usageCoverage.coverage_ratio * 100)}% (${Math.round(usageCoverage.observed_minutes / 60)} de ${Math.round(usageCoverage.window_minutes / 60)} h observadas).` : ''} Os indicadores ficarão mais completos conforme novos dados forem coletados. {usage?.reach_fallback ? 'Alcance estimado indisponível por falta de endereços válidos; ordenação por requisições.' : ''} Endereços distintos são estimativas, não usuários identificados.</p>
+            {usage?.most_used.length ? <div className={styles.usageRanking}>{usage.most_used.map((item, index) => <Link to={`/applications/${item.application_id}`} key={item.application_id}><span className={styles.usageName}><b>{index + 1}.</b> {item.display_name}<small>{item.usage_kind === 'api' ? 'API' : 'Web'}</small></span><span className={styles.usageBar}><i style={{ width: `${Math.max(2, usageValue(item) / maxUsage * 100)}%` }} /></span><span className={styles.usageMetrics}><strong>{item.reach_estimate?.toLocaleString('pt-BR') ?? '—'} alcance est.</strong><small>{item.requests.toLocaleString('pt-BR')} req. · {item.active_days} dias</small></span></Link>)}</div> : <EmptyState title='Coletando dados de utilização' description='Assim que os primeiros eventos forem observados, o ranking parcial aparecerá aqui.' />}
             {usage?.least_used.length ? <details className={styles.usageGroup}><summary>Menor utilização observada ({usage.least_used.length})</summary>{usage.least_used.map((item) => <Link to={`/applications/${item.application_id}`} key={item.application_id}>{item.display_name}<span>{item.reach_estimate?.toLocaleString('pt-BR') ?? '—'} alcance · {item.requests.toLocaleString('pt-BR')} req. · {item.active_days} d</span></Link>)}</details> : null}
             {usage?.no_use_observed.length ? <details className={styles.usageGroup}><summary>Sem uso observado ({usage.no_use_observed.length})</summary>{usage.no_use_observed.map((item) => <Link to={`/applications/${item.application_id}`} key={item.application_id}>{item.display_name}</Link>)}</details> : null}
             {usage?.insufficient_data.length ? <details className={styles.usageGroup}><summary>Dados insuficientes ({usage.insufficient_data.length})</summary>{usage.insufficient_data.map((item) => <Link to={`/applications/${item.application_id}`} key={item.application_id}>{item.display_name}</Link>)}</details> : null}

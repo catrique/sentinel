@@ -62,6 +62,7 @@ class ManagementHistoryResponse(BaseModel):
     application_ranking: list[dict]
     least_used_applications: list[dict]
     utilization_period_days: int
+    utilization_requested_period_days: int
     utilization_coverage: dict
     utilization_ranking: dict
     host_history: dict[str, list[dict]]
@@ -223,11 +224,11 @@ async def overview(
 async def overview_history(
     request: Request,
     _username: Annotated[str, Depends(require_authenticated_user)],
-    period_days: Annotated[int, Query(ge=1, le=30)] = 30,
+    period_days: Annotated[int, Query(ge=0, le=30)] = 30,
     sort_by: Annotated[Literal['reach', 'requests', 'days'], Query()] = 'reach',
 ) -> ManagementHistoryResponse:
-    if period_days not in (1, 7, 30):
-        raise HTTPException(status_code=422, detail='Período permitido: 1, 7 ou 30 dias.')
+    if period_days not in (0, 1, 7, 30):
+        raise HTTPException(status_code=422, detail='Período permitido: desde o início, 1, 7 ou 30 dias.')
     store = request.app.state.state_store
     discovered = list(request.app.state.application_registry.list())
     from app.modules.applications.services.usage_kind import usage_kind
@@ -237,12 +238,25 @@ async def overview_history(
                for item in store.application_totals(30) if item['application_id'] in applications]
     coverage = store.traffic_coverage_periods(set(applications))
     source_snapshot = request.app.state.nginx_access_log_repository.current()
-    utilization_coverage = store.telemetry_observation_coverage(
-        period_days, source_set=source_set_id(source_snapshot))
+    source_id = source_set_id(source_snapshot)
+    requested_coverage = store.telemetry_observation_coverage(
+        None if period_days == 0 else period_days, source_set=source_id)
+    effective_period = period_days
+    if period_days in (7, 30) and not requested_coverage['sufficient']:
+        effective_period = 0
+    utilization_coverage = requested_coverage if effective_period == period_days else store.telemetry_observation_coverage(
+        None, source_set=source_id)
     source_state = source_snapshot.state
-    utilization = rank_usage(discovered, store.usage_by_application(period_days, set(applications)),
+    period_usage = store.usage_by_application(None if effective_period == 0 else effective_period,
+                                                                     set(applications),
+                                                                     since=datetime.fromisoformat(utilization_coverage['first_observed_at'])
+                                                                     if effective_period == 0 and utilization_coverage['first_observed_at'] else None)
+    if effective_period == 0 and not utilization_coverage['first_observed_at']:
+        period_usage = {}
+    utilization = rank_usage(discovered, period_usage,
                              utilization_coverage, source_state in {'available', 'empty'}, sort_by,
-                             historically_observed_ids={item['application_id'] for item in store.application_totals(90)})
+                             historically_observed_ids={item['application_id'] for item in store.application_totals(90)},
+                             allow_partial=effective_period == 0)
     return ManagementHistoryResponse(
         requests=store.daily_totals(30, set(applications)),
         requests_state=source_state,
@@ -251,7 +265,8 @@ async def overview_history(
         incidents=store.incidents(30),
         application_ranking=ranking[:10],
         least_used_applications=sorted(ranking, key=lambda item: item['requests'])[:5],
-        utilization_period_days=period_days,
+        utilization_period_days=effective_period,
+        utilization_requested_period_days=period_days,
         utilization_coverage=utilization_coverage,
         utilization_ranking=utilization,
         host_history={metric: store.metric_history('host', metric, 30)
