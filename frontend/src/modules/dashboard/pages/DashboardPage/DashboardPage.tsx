@@ -66,12 +66,13 @@ export function DashboardPage() {
   const { overview: mysqlResource } = useDatabasePageData();
   const { data: diagnostics, error: diagnosticsError } = useCollectorDiagnostics();
   const appItems = (remote ? (snapshot?.applications ?? []) : (applications ?? [])).filter((app) => app.type === 'application');
+  const businessItems = appItems.filter((app) => app.usage_kind === 'web' || app.usage_kind === 'api');
   const online = appItems.filter((app) => app.runtime_status === 'online').length;
   const offline = appItems.filter((app) => app.runtime_status === 'offline' || app.runtime_status === 'degraded').length;
-  const requestTotal = appItems.reduce<number | null>((total, app) => {
+  const requestTotal = businessItems.reduce<number | null>((total, app) => {
     const count = app.requests_today;
     return total === null || count === null || count === undefined ? null : total + count;
-  }, appItems.length ? 0 : null);
+  }, businessItems.length ? 0 : null);
   const mysql = remote ? snapshot?.mysql : mysqlResource.data;
   const mysqlStatus = mysql?.status ?? 'unavailable';
   const cpu = remote ? snapshot?.system.cpu_percent : overview?.cpu.percent;
@@ -100,7 +101,7 @@ export function DashboardPage() {
             { label: 'Tráfego bruto hoje', value: requestTotal?.toLocaleString('pt-BR') ?? '—', description: requestTotal === null ? 'Telemetria HTTP indisponível' : 'Requisições observadas nas aplicações' },
             { label: 'Requisições relevantes em 30 dias', value: monthlyObserved?.toLocaleString('pt-BR') ?? '—', description: remote ? 'Histórico remoto ainda não coletado pela Central' : history?.requests_coverage?.first_observed_hour ? `Todos os serviços · desde ${formatDateTime(history.requests_coverage.first_observed_hour)} · cobertura parcial` : monthlyObserved === 0 ? 'Cobertura verificada; sem tráfego observado' : historyError ?? 'Cobertura insuficiente para afirmar zero acesso' },
             { label: 'Incidentes em 30 dias', value: history?.incidents.length.toLocaleString('pt-BR') ?? '—', description: 'Quedas confirmadas por coleta contínua' },
-            { label: 'Aplicações ativas', value: `${online}`, description: `${offline} offline ou degradadas` },
+            { label: 'Aplicações de negócio ativas', value: `${businessItems.filter((app) => app.runtime_status === 'online').length}`, description: `${businessItems.filter((app) => app.runtime_status === 'offline' || app.runtime_status === 'degraded').length} offline ou degradadas · Sentinel excluído` },
           ]} />
           {historyError && <p className={styles.error}>{historyError}</p>}
           {hasHttpHistory && history?.requests_state !== 'available' && <p className={styles.notice}>Histórico observado preservado. Fonte HTTP atual: {history?.requests_state ?? 'indisponível'}; a cobertura do período pode estar incompleta.</p>}
@@ -116,7 +117,7 @@ export function DashboardPage() {
               <label>Período<select value={usageDays} onChange={(event) => setUsageDays(Number(event.target.value) as 1 | 7 | 30)}><option value={1}>Hoje</option><option value={7}>7 dias</option><option value={30}>30 dias</option></select></label>
               <label>Ordenar<select value={usageSort} onChange={(event) => setUsageSort(event.target.value as 'reach' | 'requests' | 'days')}><option value='reach'>Alcance</option><option value='requests'>Requisições</option><option value='days'>Dias ativos</option></select></label>
             </div>
-            <p className={styles.usageNote}>{usageCoverage ? `Coleta desde ${usageCoverage.first_observed_at ? formatDateTime(usageCoverage.first_observed_at) : 'sem observação'} · ${Math.round(usageCoverage.coverage_ratio * 100)}% das amostras de legibilidade em ${Math.round(usageCoverage.window_minutes / 60)} h.` : 'Cobertura ainda indisponível.'} {usage?.reach_fallback ? 'Alcance indisponível; ordenação por requisições.' : ''} Endereços distintos não identificam pessoas.</p>
+            <p className={styles.usageNote}>{usageCoverage ? `Coleta desde ${usageCoverage.first_observed_at ? formatDateTime(usageCoverage.first_observed_at) : 'sem observação'} · ${Math.round(usageCoverage.coverage_ratio * 100)}% das amostras de legibilidade em ${Math.round(usageCoverage.window_minutes / 60)} h.` : 'Cobertura ainda indisponível.'} {usage?.reach_fallback ? 'Alcance indisponível; ordenação por requisições.' : ''} Endereços distintos não identificam pessoas. Métricas internas do Sentinel são excluídas.</p>
             {usage?.most_used.length ? <div className={styles.usageRanking}>{usage.most_used.map((item) => <Link to={`/applications/${item.application_id}`} key={item.application_id}><span className={styles.usageName}>{item.display_name}<small>{item.usage_kind === 'api' ? 'API' : 'Web'}</small></span><span className={styles.usageBar}><i style={{ width: `${Math.max(2, usageValue(item) / maxUsage * 100)}%` }} /></span><span className={styles.usageMetrics}><strong>{item.reach_estimate?.toLocaleString('pt-BR') ?? '—'} alcance est.</strong><small>{item.requests.toLocaleString('pt-BR')} req. · {item.active_days} d</small></span></Link>)}</div> : <EmptyState title='Sem ranking comparável' description='Confira a cobertura da janela ou selecione um período mais curto. Agregados anteriores à observação contínua não comprovam a janela inteira.' />}
             {usage?.least_used.length ? <details className={styles.usageGroup}><summary>Menor utilização observada ({usage.least_used.length})</summary>{usage.least_used.map((item) => <Link to={`/applications/${item.application_id}`} key={item.application_id}>{item.display_name}<span>{item.reach_estimate?.toLocaleString('pt-BR') ?? '—'} alcance · {item.requests.toLocaleString('pt-BR')} req. · {item.active_days} d</span></Link>)}</details> : null}
             {usage?.no_use_observed.length ? <details className={styles.usageGroup}><summary>Sem uso observado ({usage.no_use_observed.length})</summary>{usage.no_use_observed.map((item) => <Link to={`/applications/${item.application_id}`} key={item.application_id}>{item.display_name}</Link>)}</details> : null}

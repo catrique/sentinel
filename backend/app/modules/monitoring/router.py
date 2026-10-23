@@ -230,7 +230,9 @@ async def overview_history(
         raise HTTPException(status_code=422, detail='Período permitido: 1, 7 ou 30 dias.')
     store = request.app.state.state_store
     discovered = list(request.app.state.application_registry.list())
-    applications = {item.id: item.display_name for item in discovered if item.type == 'application'}
+    from app.modules.applications.services.usage_kind import usage_kind
+    applications = {item.id: item.display_name for item in discovered
+                    if item.type == 'application' and usage_kind(item) in {'web', 'api'}}
     ranking = [{**item, 'display_name': applications.get(item['application_id'], item['application_id'])}
                for item in store.application_totals(30) if item['application_id'] in applications]
     coverage = store.traffic_coverage_periods(set(applications))

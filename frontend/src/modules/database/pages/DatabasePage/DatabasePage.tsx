@@ -56,7 +56,7 @@ function DigestTable({ items, onSelect }: { items: DatabaseQueryDigestItem[]; on
 export function DatabasePage() {
   const [sort, setSort] = useState<QuerySort>('average_ms');
   const [direction, setDirection] = useState<'asc' | 'desc'>('desc');
-  const [group, setGroup] = useState<QueryGroup>('all');
+  const [group, setGroup] = useState<QueryGroup>('workload');
   const [selectedQuery, setSelectedQuery] = useState<DatabaseQueryDigestItem | null>(null);
   const [detail, setDetail] = useState<DatabaseQueryDigestItem | null>(null);
   const [detailMessage, setDetailMessage] = useState<string | null>(null);
@@ -118,9 +118,9 @@ export function DatabasePage() {
         {remote ? <EmptyState title='Ranking remoto indisponível' description='O agente envia apenas o resumo MySQL neste snapshot.' /> : <>
           <div className={styles.queryToolbar}>
             <div className={styles.sortControls} aria-label='Ordenar consultas'>{([['average_ms', 'Tempo médio'], ['total_ms', 'Tempo acumulado'], ['executions', 'Execuções']] as const).map(([key, label]) => <button aria-pressed={sort === key} className={sort === key ? styles.selected : ''} key={key} onClick={() => changeSort(key)}>{label}{sort === key ? direction === 'desc' ? ' ↓' : ' ↑' : ''}</button>)}</div>
-            <label className={styles.groupControl}>Origem<select value={group} onChange={(event) => setGroup(event.target.value as QueryGroup)}><option value='all'>Todas</option><option value='workload'>Consultas de aplicação*</option><option value='administrative'>Administrativas</option><option value='sentinel'>Sentinel</option></select></label>
+            <label className={styles.groupControl}>Origem<select value={group} onChange={(event) => setGroup(event.target.value as QueryGroup)}><option value='workload'>Consultas de negócio*</option><option value='all'>Todas</option><option value='sentinel'>Monitoramento interno (heurístico)</option><option value='administrative'>Transacionais e administrativas</option></select></label>
           </div>
-          <p className={styles.rankingNote}>Contadores acumulados desde início ou reset do Performance Schema, não do dia. *Grupo de workload não prova aplicação de origem.</p>
+          <p className={styles.rankingNote}>Contadores globais acumulados desde início ou reset do Performance Schema. Monitoramento interno é identificado por assinatura SQL heurística; digests compartilhados não permitem atribuição exclusiva. Os contadores globais permanecem intactos. *Consultas de negócio não comprovam aplicação de origem.</p>
           {ranking.error ? <EmptyState title='Ranking SQL indisponível' description={ranking.error} />
             : !ranking.data ? <LoadingState message='Aguardando Performance Schema…' />
             : ranking.data.status !== 'available' ? <EmptyState title='Ranking SQL indisponível' description={ranking.data.message} />

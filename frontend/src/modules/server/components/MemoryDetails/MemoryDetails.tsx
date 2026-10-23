@@ -6,7 +6,7 @@ import styles from './MemoryDetails.module.css';
 export function MemoryDetails({ memory }: { memory: ServerMemoryMetrics }) {
   const details = [
     ['Usado', formatOptionalBytes(memory.used_bytes)],
-    ['DisponÃ­vel', formatOptionalBytes(memory.available_bytes)],
+    ['Disponível', formatOptionalBytes(memory.available_bytes)],
     ['Total', formatOptionalBytes(memory.total_bytes)],
     ['Cache', formatOptionalBytes(memory.cached_bytes)],
     ['Buffers', formatOptionalBytes(memory.buffers_bytes)],
@@ -16,8 +16,8 @@ export function MemoryDetails({ memory }: { memory: ServerMemoryMetrics }) {
     <section className={styles.panel} aria-labelledby='memory-title'>
       <header>
         <div>
-          <h2 id='memory-title'>MemÃ³ria RAM</h2>
-          <p>MemÃ³ria fÃ­sica observada pelo sistema operacional</p>
+          <h2 id='memory-title'>Memória RAM</h2>
+          <p>Memória física observada pelo sistema operacional</p>
         </div>
         <strong>{formatPercentage(memory.percent)}</strong>
       </header>

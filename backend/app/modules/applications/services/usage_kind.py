@@ -15,7 +15,7 @@ INFRASTRUCTURE_NAMES = {
 def usage_kind(application: ApplicationDefinition) -> str:
     name = re.sub(r'[^a-z0-9]+', '-', application.name.casefold()).strip('-')
     if (application.type in {'technical_pattern', 'static_pattern'} or name in INFRASTRUCTURE_NAMES
-            or name.startswith('sentinel-') or name.endswith(('-exporter', '-metrics'))):
+            or name.endswith(('-exporter', '-metrics'))):
         return 'infrastructure'
     if re.search(r'(?:^|-)(?:worker|consumer|scheduler|queue|cron)(?:-|$)', name):
         return 'worker'
