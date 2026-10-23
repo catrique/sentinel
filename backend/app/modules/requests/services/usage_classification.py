@@ -1,6 +1,6 @@
 """One definition of application utilization across live and durable rankings."""
 
-import ipaddress
+import re
 
 from app.modules.requests.entities.request_event import RequestEvent
 
@@ -15,11 +15,13 @@ def is_popularity_request(event: RequestEvent) -> bool:
         return False
     if path.endswith(('/health', '/healthz', '/ready', '/readiness', '/liveness')):
         return False
-    if event.remote_addr:
-        try:
-            address = ipaddress.ip_address(event.remote_addr)
-        except ValueError:
-            return False
-        if not address.is_global:
-            return False
+    # Internal networks can contain real users. Only evidenced technical
+    # paths and recognizable crawler signatures are excluded.
+    if event.user_agent and re.search(
+        r'(?i)(?:googlebot|bingbot|duckduckbot|baiduspider|yandexbot|'
+        r'facebookexternalhit|twitterbot|slurp|applebot|semrushbot|ahrefsbot|'
+        r'kube-probe|uptimerobot|nagios|zabbix|prometheus|blackbox.exporter)',
+        event.user_agent,
+    ):
+        return False
     return True

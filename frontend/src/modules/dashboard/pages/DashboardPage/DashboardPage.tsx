@@ -19,6 +19,9 @@ import { queriesHandler } from '../../../../shared/networking/queries/queries-ha
 import styles from './DashboardPage.module.css';
 
 type TrafficCoverage = { period_start_local: string; first_observed_hour: string | null; last_access_at: string | null; partial: boolean };
+type UsageEntry = { application_id: string; display_name: string; usage_kind: 'web' | 'api'; reach_estimate: number | null; requests: number; technical_excluded: number; active_days: number };
+type UsageRanking = { sort_by: 'reach' | 'requests' | 'days'; reach_fallback: boolean; most_used: UsageEntry[]; least_used: UsageEntry[]; no_use_observed: UsageEntry[]; insufficient_data: UsageEntry[]; usage_kinds: Record<string, number> };
+type UsageCoverage = { window_minutes: number; observed_minutes: number; coverage_ratio: number; first_observed_at: string | null; sufficient: boolean };
 
 type ManagementHistory = {
   requests: { day: string; requests: number; raw_requests: number; errors_5xx: number }[];
@@ -28,6 +31,9 @@ type ManagementHistory = {
   incidents: { application_id: string; started_at: string; recovered_at: string | null; duration_seconds: number | null }[];
   application_ranking: { application_id: string; display_name: string; requests: number; errors_5xx: number }[];
   least_used_applications: { application_id: string; display_name: string; requests: number; errors_5xx: number }[];
+  utilization_period_days?: 1 | 7 | 30;
+  utilization_coverage?: UsageCoverage;
+  utilization_ranking?: UsageRanking;
   host_history: Record<string, { period_start: string; average: number; maximum: number }[]>;
   retention_days: number;
 };
@@ -39,6 +45,8 @@ const labels: Record<string, string> = {
 
 export function DashboardPage() {
   const [mode, setMode] = useState<'managerial' | 'technical'>('managerial');
+  const [usageDays, setUsageDays] = useState<1 | 7 | 30>(30);
+  const [usageSort, setUsageSort] = useState<'reach' | 'requests' | 'days'>('reach');
   const [history, setHistory] = useState<ManagementHistory | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const { selected, snapshot, error: remoteError } = useHostContext();
@@ -46,13 +54,13 @@ export function DashboardPage() {
   useEffect(() => {
     if (remote) { setHistory(null); setHistoryError(null); return; }
     const subscription = timer(0, 60_000).pipe(exhaustMap(() => queriesHandler.http
-      .get<ManagementHistory>('/overview/history')
+      .get<ManagementHistory>(`/overview/history?period_days=${usageDays}&sort_by=${usageSort}`)
       .pipe(map((data) => ({ data })), catchError((error: unknown) => of({ error }))))).subscribe((event) => {
         if ('data' in event) { setHistory(event.data); setHistoryError(null); }
         else setHistoryError(event.error instanceof Error ? event.error.message : 'Histórico indisponível.');
       });
     return () => subscription.unsubscribe();
-  }, [remote]);
+  }, [remote, usageDays, usageSort]);
   const { overview, error: hostError } = useServerOverview();
   const { applications, error: appsError } = useApplications();
   const { overview: mysqlResource } = useDatabasePageData();
@@ -69,11 +77,14 @@ export function DashboardPage() {
   const cpu = remote ? snapshot?.system.cpu_percent : overview?.cpu.percent;
   const memory = remote ? snapshot?.system.memory_percent : overview?.memory.percent;
   const hasHttpHistory = !remote && Boolean(history?.requests.length);
-  const hasHttpRanking = !remote && Boolean(history?.application_ranking.length);
-  const mostUsedIds = new Set(history?.application_ranking.slice(0, 5).map((app) => app.application_id) ?? []);
-  const leastDistinct = history?.least_used_applications.filter((app) => !mostUsedIds.has(app.application_id)) ?? [];
-  const monthlyObserved = !remote && history && (history.requests.length > 0 || ['available', 'empty'].includes(history.requests_state))
+  const monthlyObserved = !remote && history && (history.requests.length > 0 ||
+    (history.requests_state === 'empty' && history.utilization_period_days === 30 &&
+      history.utilization_coverage?.sufficient))
     ? history.requests.reduce((sum, day) => sum + day.requests, 0) : null;
+  const usage = history?.utilization_ranking;
+  const usageCoverage = history?.utilization_coverage;
+  const usageValue = (item: UsageEntry) => usage?.sort_by === 'reach' ? item.reach_estimate ?? 0 : usage?.sort_by === 'days' ? item.active_days : item.requests;
+  const maxUsage = Math.max(1, ...(usage?.most_used ?? []).map(usageValue));
 
   return (
     <PageContainer title='Visão Geral' description={`Saúde e atividade${selected ? ` de ${selected.hostname}` : ' do host monitorado'}.`}>
@@ -87,25 +98,31 @@ export function DashboardPage() {
         {mode === 'managerial' && <>
           <MetricGrid metrics={[
             { label: 'Tráfego bruto hoje', value: requestTotal?.toLocaleString('pt-BR') ?? '—', description: requestTotal === null ? 'Telemetria HTTP indisponível' : 'Requisições observadas nas aplicações' },
-            { label: 'Utilização observada em 30 dias', value: monthlyObserved?.toLocaleString('pt-BR') ?? '—', description: remote ? 'Histórico remoto ainda não coletado pela Central' : history?.requests_coverage?.first_observed_hour ? `Desde ${formatDateTime(history.requests_coverage.first_observed_hour)} · cobertura parcial` : historyError ?? 'Sem tráfego observado no período · cobertura parcial' },
+            { label: 'Requisições relevantes em 30 dias', value: monthlyObserved?.toLocaleString('pt-BR') ?? '—', description: remote ? 'Histórico remoto ainda não coletado pela Central' : history?.requests_coverage?.first_observed_hour ? `Todos os serviços · desde ${formatDateTime(history.requests_coverage.first_observed_hour)} · cobertura parcial` : monthlyObserved === 0 ? 'Cobertura verificada; sem tráfego observado' : historyError ?? 'Cobertura insuficiente para afirmar zero acesso' },
             { label: 'Incidentes em 30 dias', value: history?.incidents.length.toLocaleString('pt-BR') ?? '—', description: 'Quedas confirmadas por coleta contínua' },
             { label: 'Aplicações ativas', value: `${online}`, description: `${offline} offline ou degradadas` },
           ]} />
           {historyError && <p className={styles.error}>{historyError}</p>}
           {hasHttpHistory && history?.requests_state !== 'available' && <p className={styles.notice}>Histórico observado preservado. Fonte HTTP atual: {history?.requests_state ?? 'indisponível'}; a cobertura do período pode estar incompleta.</p>}
-          {!hasHttpHistory && !hasHttpRanking && <p className={styles.notice}>{monthlyObserved === 0 ? 'Nenhuma requisição relevante observada no período.' : 'Telemetria HTTP sem dados válidos.'} Estado da fonte: {remote ? 'histórico remoto indisponível' : diagnostics?.collectors.nginx_log?.state ?? history?.requests_state ?? 'aguardando diagnóstico'}. Consulte a Visão Técnica para investigar a coleta.</p>}
+          {!hasHttpHistory && !usage?.most_used.length && <p className={styles.notice}>{monthlyObserved === 0 ? 'Nenhuma requisição relevante observada no período.' : 'Telemetria HTTP sem dados válidos.'} Estado da fonte: {remote ? 'histórico remoto indisponível' : diagnostics?.collectors.nginx_log?.state ?? history?.requests_state ?? 'aguardando diagnóstico'}. Consulte a Visão Técnica para investigar a coleta.</p>}
           {hasHttpHistory && <Panel title='Tendência de utilização' description='Requisições relevantes observadas por dia em São Paulo · cobertura parcial'>
             {remote ? <EmptyState title='Histórico remoto indisponível' description='Agente ainda envia apenas snapshot atual; Central não persiste histórico remoto.' /> : history?.requests.length ? <div className={styles.trend}>{history.requests.slice(-14).map((day) => {
               const max = Math.max(1, ...history.requests.map((item) => item.requests));
               return <div className={styles.trendDay} key={day.day} title={`${day.day}: ${day.requests} requisições relevantes observadas`}><div className={styles.bar} style={{ height: `${Math.max(3, day.requests / max * 100)}%` }} /><span>{day.day.slice(8)}</span></div>;
             })}</div> : <EmptyState title='Histórico ainda não disponível' description='Os agregados aparecem após as primeiras coletas.' />}
           </Panel>}
-          {hasHttpRanking && <Panel title='Aplicações mais utilizadas' description='Ranking dos últimos 30 dias, sem health checks e tráfego interno'>
-            {history?.application_ranking.length ? <div className={styles.ranking}>{history.application_ranking.slice(0, 5).map((app) => <Link to={`/applications/${app.application_id}`} key={app.application_id}><span>{app.display_name}</span><strong>{app.requests.toLocaleString('pt-BR')} req.</strong></Link>)}</div> : <EmptyState title='Ranking sem dados' description='Telemetria HTTP agregada ainda não disponível.' />}
-          </Panel>}
-          {hasHttpRanking && leastDistinct.length > 0 && <Panel title='Aplicações menos utilizadas' description='Menores volumes observados, sem repetir as mais utilizadas'>
-            <div className={styles.ranking}>{leastDistinct.map((app) => <Link to={`/applications/${app.application_id}`} key={app.application_id}><span>{app.display_name}</span><strong>{app.requests.toLocaleString('pt-BR')} req.</strong></Link>)}</div>
-          </Panel>}
+          <Panel title='Utilização das aplicações' description='Alcance estimado, requisições relevantes e dias com atividade.'>
+            <div className={styles.usageControls}>
+              <label>Período<select value={usageDays} onChange={(event) => setUsageDays(Number(event.target.value) as 1 | 7 | 30)}><option value={1}>Hoje</option><option value={7}>7 dias</option><option value={30}>30 dias</option></select></label>
+              <label>Ordenar<select value={usageSort} onChange={(event) => setUsageSort(event.target.value as 'reach' | 'requests' | 'days')}><option value='reach'>Alcance</option><option value='requests'>Requisições</option><option value='days'>Dias ativos</option></select></label>
+            </div>
+            <p className={styles.usageNote}>{usageCoverage ? `Coleta desde ${usageCoverage.first_observed_at ? formatDateTime(usageCoverage.first_observed_at) : 'sem observação'} · ${Math.round(usageCoverage.coverage_ratio * 100)}% das amostras de legibilidade em ${Math.round(usageCoverage.window_minutes / 60)} h.` : 'Cobertura ainda indisponível.'} {usage?.reach_fallback ? 'Alcance indisponível; ordenação por requisições.' : ''} Endereços distintos não identificam pessoas.</p>
+            {usage?.most_used.length ? <div className={styles.usageRanking}>{usage.most_used.map((item) => <Link to={`/applications/${item.application_id}`} key={item.application_id}><span className={styles.usageName}>{item.display_name}<small>{item.usage_kind === 'api' ? 'API' : 'Web'}</small></span><span className={styles.usageBar}><i style={{ width: `${Math.max(2, usageValue(item) / maxUsage * 100)}%` }} /></span><span className={styles.usageMetrics}><strong>{item.reach_estimate?.toLocaleString('pt-BR') ?? '—'} alcance est.</strong><small>{item.requests.toLocaleString('pt-BR')} req. · {item.active_days} d</small></span></Link>)}</div> : <EmptyState title='Sem ranking comparável' description='Confira a cobertura da janela ou selecione um período mais curto. Agregados anteriores à observação contínua não comprovam a janela inteira.' />}
+            {usage?.least_used.length ? <details className={styles.usageGroup}><summary>Menor utilização observada ({usage.least_used.length})</summary>{usage.least_used.map((item) => <Link to={`/applications/${item.application_id}`} key={item.application_id}>{item.display_name}<span>{item.reach_estimate?.toLocaleString('pt-BR') ?? '—'} alcance · {item.requests.toLocaleString('pt-BR')} req. · {item.active_days} d</span></Link>)}</details> : null}
+            {usage?.no_use_observed.length ? <details className={styles.usageGroup}><summary>Sem uso observado ({usage.no_use_observed.length})</summary>{usage.no_use_observed.map((item) => <Link to={`/applications/${item.application_id}`} key={item.application_id}>{item.display_name}</Link>)}</details> : null}
+            {usage?.insufficient_data.length ? <details className={styles.usageGroup}><summary>Dados insuficientes ({usage.insufficient_data.length})</summary>{usage.insufficient_data.map((item) => <Link to={`/applications/${item.application_id}`} key={item.application_id}>{item.display_name}</Link>)}</details> : null}
+            {usage && <p className={styles.usageNote}>Inventário: {usage.usage_kinds.web} web · {usage.usage_kinds.api} APIs · {usage.usage_kinds.worker} workers · {usage.usage_kinds.infrastructure} infraestrutura · {usage.usage_kinds.unknown} sem tipo confirmado. Apenas web e APIs com rota entram no ranking.</p>}
+          </Panel>
           <div className={styles.links}><Link to='/applications'>Investigar aplicações</Link><Link to='/database'>Abrir Top 10 SQL</Link></div>
         </>}
         {mode === 'technical' && <>

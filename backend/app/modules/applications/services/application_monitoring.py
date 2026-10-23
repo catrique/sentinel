@@ -41,6 +41,8 @@ from app.modules.requests.repositories.nginx_access_log_repository import (
     RepositorySnapshot,
 )
 from app.modules.requests.services.request_statistics import RequestStatistics
+from app.modules.requests.services.nginx_log_sampler import source_set_id
+from app.modules.applications.services.usage_kind import usage_kind
 
 
 class ApplicationMonitoringService:
@@ -128,8 +130,32 @@ class ApplicationMonitoringService:
             for process in processes
             if process.status == 'online' and process.uptime_seconds is not None
         ]
+        summary_payload = summary.model_dump()
+        if self.state_store:
+            summary_payload['daily_requests'] = [{
+                'day': row['day'], 'raw_requests': row['raw_requests'],
+                'popularity_requests': row['popularity_requests'],
+                'http_4xx': row['http_4xx'], 'http_5xx': row['http_5xx'],
+                'reach_estimate': row['reach_estimate'],
+                'technical_excluded': row['technical_excluded'],
+            } for row in self.state_store.daily_usage(application.id, 30)]
+        utilization_periods = {}
+        if self.state_store:
+            for days in (1, 7, 30):
+                metrics = self.state_store.usage_by_application(days, {application.id}).get(application.id, {
+                    'raw_requests': 0, 'requests': 0, 'technical_excluded': 0,
+                    'active_days': 0, 'reach_estimate': None, 'reach_source': 'unavailable',
+                })
+                coverage = self.state_store.telemetry_observation_coverage(
+                    days, source_set=source_set_id(requests))
+                if (metrics['requests'] == 0 and coverage['sufficient']
+                        and requests.state in {'available', 'empty'} and summary.last_access_at
+                        and 'nginx' in application.sources and application.correlation_confidence >= 0.85):
+                    metrics['reach_estimate'] = 0
+                utilization_periods[str(days)] = {**metrics, 'coverage': coverage, 'source_state': requests.state}
         return ApplicationDetail(
-            **summary.model_dump(),
+            **summary_payload,
+            utilization_periods=utilization_periods,
             process_manager=manager,
             processes=[ApplicationProcess(**self._process_dict(item)) for item in processes],
             uptime_seconds=min(uptimes) if uptimes else None,
@@ -282,6 +308,7 @@ class ApplicationMonitoringService:
             display_name=display_name,
             raw_name=application.raw_name or application.name,
             type=application.type,
+            usage_kind=usage_kind(application),
             discovery_source=', '.join(application.sources) or 'unknown',
             correlation_confidence=application.correlation_confidence,
             correlation_state=correlation,
@@ -329,6 +356,8 @@ class ApplicationMonitoringService:
                 'day': row['day'], 'raw_requests': row['raw_requests'],
                 'popularity_requests': row['popularity_requests'],
                 'http_4xx': row['http_4xx'], 'http_5xx': row['http_5xx'],
+                'reach_estimate': row.get('reach_estimate'),
+                'technical_excluded': row.get('technical_excluded'),
             } for row in weekly],
             unique_ips_today=statistics['unique_ips_today'],
             average_ms=today_average_ms if self.state_store else latency['average_ms'],

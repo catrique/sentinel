@@ -383,6 +383,15 @@ class ApplicationsEndpointsTests(unittest.TestCase):
         history = self.client.get('/api/overview/history', headers=self.headers)
         self.assertEqual(history.status_code, 200)
         self.assertEqual(history.json()['retention_days'], 365)
+        self.assertEqual(history.json()['utilization_period_days'], 30)
+        self.assertIn('most_used', history.json()['utilization_ranking'])
+        self.assertIn('coverage_ratio', history.json()['utilization_coverage'])
+        selected_history = self.client.get('/api/overview/history?period_days=7&sort_by=days',
+                                           headers=self.headers)
+        self.assertEqual(selected_history.status_code, 200, selected_history.json())
+        self.assertEqual(selected_history.json()['utilization_period_days'], 7)
+        self.assertEqual(self.client.get('/api/overview/history?period_days=2',
+                                         headers=self.headers).status_code, 422)
         self.assertIn('least_used_applications', history.json())
         self.assertTrue(history.json()['requests_coverage']['partial'])
         self.assertIn('period_start_local', history.json()['requests_coverage'])

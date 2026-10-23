@@ -12,4 +12,6 @@ O histórico gerencial informa o primeiro horário agregado observado e o últim
 
 Não grave linhas HTTP, URLs, IPs de visitantes, consultas SQL, digests ou acessos individuais em SQLite. A janela de acessos recentes e Top Queries existe apenas em memória. Snapshots de agentes remotos passam por allowlist de campos agregados antes de persistência.
 
+A migration 5 cria `daily_reach` e `telemetry_observation`. `daily_reach` armazena somente registradores de cardinalidade protegidos por chave e contadores agregados de eventos relevantes/endereço válido, com retenção de 35 dias. `telemetry_observation` guarda somente blocos de cinco minutos nos quais todos os logs configurados estavam legíveis, separados por conjunto de fontes; também expira após 35 dias. Esboços, contadores HTTP e checkpoint são gravados na mesma transação. A chave vem do segredo do Sentinel e não é persistida. A coluna `key_id` impede unir esboços de segredos diferentes.
+
 Disponibilidade só abre incidente após transição observada de `online`/`degraded` para `offline`. Estado `unknown` encerra continuidade sem duração confirmada. Recuperação observada fecha incidente e calcula duração entre as observações; o resultado representa intervalo amostrado, não instante exato da queda.

@@ -10,6 +10,7 @@ from app.api.error_handlers import register_error_handlers
 from app.api.router import router
 from app.core.config import PROJECT_ROOT, get_settings, load_apps_config
 from app.core.state_store import StateStore
+from app.modules.requests.services.reach_sketch import reach_key
 from app.modules.applications.services.discovered_application_registry import DiscoveredApplicationRegistry
 from app.modules.applications.services.nginx_discovery import NginxDiscovery
 from app.modules.applications.services.application_process_metrics_sampler import (
@@ -49,6 +50,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         state_path,
         retention_days=settings.state_retention_days,
         hourly_retention_days=settings.state_hourly_retention_days,
+        reach_key=reach_key(settings.secret_key.get_secret_value()) if settings.reach_client_ip_verified else None,
     )
     app.state.state_store = state_store
     nginx_discovery = NginxDiscovery(settings.nginx_config_dir)
@@ -93,7 +95,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         MultiNginxAccessLogRepository(repositories, settings.nginx_max_events)
     )
     nginx_sampler = NginxLogSampler(
-        app.state.nginx_access_log_repository, settings.nginx_sample_interval_seconds
+        app.state.nginx_access_log_repository, settings.nginx_sample_interval_seconds, state_store
     )
     system_collector = SystemMetricsCollector(settings)
     sampler = SystemMetricsSampler(

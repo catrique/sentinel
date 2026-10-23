@@ -52,6 +52,7 @@ class ApplicationSummary(BaseModel):
     display_name: str
     raw_name: str
     type: ApplicationType
+    usage_kind: Literal['web', 'api', 'worker', 'infrastructure', 'unknown'] = 'unknown'
     discovery_source: str
     correlation_confidence: float = Field(ge=0, le=1)
     correlation_state: str
@@ -82,6 +83,9 @@ class ApplicationSummary(BaseModel):
     requests_30d: int | None = Field(default=None, ge=0)
     requests_last_24_hours: int | None = Field(default=None, ge=0)
     popularity_requests_last_7_days: int | None = Field(default=None, ge=0)
+    reach_estimate_7d: int | None = Field(default=None, ge=0)
+    active_days_7d: int | None = Field(default=None, ge=0)
+    relevant_requests_7d: int | None = Field(default=None, ge=0)
     daily_requests: list[dict] = Field(default_factory=list)
     unique_ips_today: int | None = Field(default=None, ge=0)
     average_ms: float | None = Field(default=None, ge=0)
@@ -114,6 +118,10 @@ class ApplicationRankingResponse(BaseModel):
     telemetry_status: RequestTelemetryStatus
     most_used: list[ApplicationSummary]
     least_used: list[ApplicationSummary]
+    ranking_basis: Literal['reach', 'requests'] = 'requests'
+    coverage_ratio: float = Field(default=0, ge=0, le=1)
+    no_use_observed: list[ApplicationSummary] = Field(default_factory=list)
+    insufficient_data: list[ApplicationSummary] = Field(default_factory=list)
 
 
 class ApplicationProcess(BaseModel):
@@ -195,6 +203,7 @@ class ApplicationError(BaseModel):
 
 
 class ApplicationDetail(ApplicationSummary):
+    utilization_periods: dict[str, dict] = Field(default_factory=dict)
     process_manager: str | None
     processes: list[ApplicationProcess]
     uptime_seconds: int | None = Field(default=None, ge=0)

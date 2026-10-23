@@ -3,13 +3,15 @@
 import socket
 import hmac
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field, ValidationError
 
 from app.core.config import Settings, get_settings
 from app.modules.auth.bearer_authentication import require_authenticated_user
+from app.modules.applications.services.usage_ranking import rank_usage
+from app.modules.requests.services.nginx_log_sampler import source_set_id
 from app.shared.cqrs.base_query import BaseQuery
 from app.shared.cqrs.query_result import QueryResult
 
@@ -59,6 +61,9 @@ class ManagementHistoryResponse(BaseModel):
     incidents: list[dict]
     application_ranking: list[dict]
     least_used_applications: list[dict]
+    utilization_period_days: int
+    utilization_coverage: dict
+    utilization_ranking: dict
     host_history: dict[str, list[dict]]
     retention_days: int
 
@@ -218,21 +223,35 @@ async def overview(
 async def overview_history(
     request: Request,
     _username: Annotated[str, Depends(require_authenticated_user)],
+    period_days: Annotated[int, Query(ge=1, le=30)] = 30,
+    sort_by: Annotated[Literal['reach', 'requests', 'days'], Query()] = 'reach',
 ) -> ManagementHistoryResponse:
+    if period_days not in (1, 7, 30):
+        raise HTTPException(status_code=422, detail='Período permitido: 1, 7 ou 30 dias.')
     store = request.app.state.state_store
-    applications = {item.id: item.display_name for item in request.app.state.application_registry.list()
-                    if item.type == 'application'}
+    discovered = list(request.app.state.application_registry.list())
+    applications = {item.id: item.display_name for item in discovered if item.type == 'application'}
     ranking = [{**item, 'display_name': applications.get(item['application_id'], item['application_id'])}
                for item in store.application_totals(30) if item['application_id'] in applications]
     coverage = store.traffic_coverage_periods(set(applications))
+    source_snapshot = request.app.state.nginx_access_log_repository.current()
+    utilization_coverage = store.telemetry_observation_coverage(
+        period_days, source_set=source_set_id(source_snapshot))
+    source_state = source_snapshot.state
+    utilization = rank_usage(discovered, store.usage_by_application(period_days, set(applications)),
+                             utilization_coverage, source_state in {'available', 'empty'}, sort_by,
+                             historically_observed_ids={item['application_id'] for item in store.application_totals(90)})
     return ManagementHistoryResponse(
         requests=store.daily_totals(30, set(applications)),
-        requests_state=request.app.state.nginx_access_log_repository.current().state,
+        requests_state=source_state,
         requests_coverage=coverage['30d'],
         requests_coverage_by_period=coverage,
         incidents=store.incidents(30),
         application_ranking=ranking[:10],
         least_used_applications=sorted(ranking, key=lambda item: item['requests'])[:5],
+        utilization_period_days=period_days,
+        utilization_coverage=utilization_coverage,
+        utilization_ranking=utilization,
         host_history={metric: store.metric_history('host', metric, 30)
                       for metric in ('cpu_percent', 'memory_percent', 'disk_percent')},
         retention_days=store.retention_days,

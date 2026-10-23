@@ -13,7 +13,7 @@ class NginxJsonLogParser:
     _combined = re.compile(
         r'^(?P<remote>\S+) \S+ \S+ \[(?P<time>[^]]+)\] '
         r'"(?P<request>[^"]*)" (?P<status>\d{3}) (?P<bytes>\d+|-)'
-        r'(?: "[^"]*" "[^"]*")?\s*$'
+        r'(?: "[^"]*" "(?P<user_agent>[^"]*)")?\s*$'
     )
     def __init__(self) -> None:
         self._counter_lock = Lock()
@@ -50,8 +50,7 @@ class NginxJsonLogParser:
             # remote_addr is already resolved by Nginx. Sentinel validates and
             # presents it, but never reconstructs a proxy chain.
             remote_addr=self._client_ip(payload.get('remote_addr')),
-            # The dedicated Nginx format intentionally omits forwarded headers,
-            # host, query strings, referer and user-agent.
+            # Forwarded headers are never trusted as client identity.
             forwarded_for=None,
             host=self._optional_string(payload.get('host')) or '',
             method=self._required_string(payload, 'method' if 'method' in payload else 'request_method').upper(),
@@ -68,7 +67,7 @@ class NginxJsonLogParser:
             ),
             upstream_status=self._optional_string(payload.get('upstream_status')),
             referer=None,
-            user_agent=None,
+            user_agent=self._optional_string(payload.get('user_agent')),
         )
 
     @staticmethod
@@ -95,6 +94,7 @@ class NginxJsonLogParser:
             'timestamp': match.group('time'), 'remote_addr': match.group('remote'),
             'method': request[0], 'uri': request[1].split('?', 1)[0],
             'status': match.group('status'), 'body_bytes_sent': 0 if match.group('bytes') == '-' else match.group('bytes'),
+            'user_agent': match.group('user_agent'),
         }
 
     @classmethod

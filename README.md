@@ -53,6 +53,8 @@ Valide e recarregue Nginx. Conceda ao usuário Sentinel somente leitura no arqui
 
 Após cada logrotate, confira manualmente se o novo `sentinel-access.log` ainda pode ser lido pelo usuário do serviço e se o arquivo rotacionado permaneceu acessível tempo suficiente para a leitura incremental. Use os diagnósticos autenticados para verificar estado da fonte, eventos aceitos/rejeitados e cobertura; não exponha linhas brutas nem altere permissões sem uma janela operacional autorizada.
 
+O ranking de utilização distingue alcance estimado, requisições relevantes e dias ativos. O alcance por endereço de cliente fica indisponível até o operador validar a origem de `$remote_addr` e definir `SENTINEL_REACH_CLIENT_IP_VERIFIED=true`; veja [docs/requests-monitoring.md](docs/requests-monitoring.md). Essa opção não altera Nginx. Endereço distinto não equivale a pessoa distinta.
+
 **MySQL/MariaDB (opcional):** configure `SENTINEL_MYSQL_ENABLED`, host, usuário e senha em `.env`. Crie usuário de leitura com privilégios mínimos. Para ranking SQL, conceda `SELECT` apenas na tabela do Performance Schema indicada em [docs/mysql-monitoring.md](docs/mysql-monitoring.md). Sem acesso ao banco, os outros monitores continuam ativos.
 
 ## Monitorar outro servidor

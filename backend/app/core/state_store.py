@@ -18,7 +18,8 @@ from typing import Iterator
 
 from app.modules.requests.entities.request_event import RequestEvent
 from app.modules.requests.services.usage_classification import is_popularity_request
-from app.core.reporting_time import local_day, today as reporting_today
+from app.modules.requests.services.reach_sketch import REGISTERS, ReachSketch, key_id
+from app.core.reporting_time import REPORT_TIME_ZONE, local_day, today as reporting_today
 
 logger = logging.getLogger(__name__)
 
@@ -47,12 +48,22 @@ class StateStore:
             "CREATE INDEX IF NOT EXISTS hourly_traffic_local_day ON hourly_traffic(local_day, application_id)",
             "CREATE INDEX IF NOT EXISTS hourly_traffic_application_local_day ON hourly_traffic(application_id, local_day)",
         ),
+        (
+            "CREATE TABLE IF NOT EXISTS daily_reach (application_id TEXT NOT NULL, local_day TEXT NOT NULL, key_id TEXT NOT NULL, sketch BLOB NOT NULL, tracked_requests INTEGER NOT NULL, addressed_requests INTEGER NOT NULL, PRIMARY KEY(application_id, local_day, key_id))",
+            "CREATE INDEX IF NOT EXISTS daily_reach_day ON daily_reach(local_day, application_id)",
+            "CREATE INDEX IF NOT EXISTS daily_reach_key_day ON daily_reach(key_id, local_day, application_id)",
+            "CREATE TABLE IF NOT EXISTS telemetry_observation (source_set TEXT NOT NULL, bucket TEXT NOT NULL, PRIMARY KEY(source_set, bucket))",
+            "CREATE INDEX IF NOT EXISTS telemetry_observation_bucket ON telemetry_observation(bucket)",
+        ),
     )
 
-    def __init__(self, path: Path, retention_days: int = 365, hourly_retention_days: int = 90) -> None:
+    def __init__(self, path: Path, retention_days: int = 365, hourly_retention_days: int = 90,
+                 reach_key: bytes | None = None) -> None:
         self.path = path
         self.retention_days = max(1, retention_days)
         self.hourly_retention_days = max(1, min(hourly_retention_days, self.retention_days))
+        self.reach_key = reach_key
+        self.reach_key_id = key_id(reach_key) if reach_key else None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._last_prune = 0.0
@@ -213,18 +224,26 @@ class StateStore:
             'latency': 0.0, 'count': 0, 'last': None})
         hours: dict[tuple[str, str], dict] = defaultdict(lambda: {'raw': 0, 'popular': 0, '4xx': 0, '5xx': 0,
             'latency': 0.0, 'count': 0, 'last': None})
+        reach: dict[tuple[str, str], dict] = {}
         for event in events:
             if not event.application_id:
                 continue
             stamp_dt = event.timestamp.astimezone(timezone.utc)
             stamp = stamp_dt.isoformat()
             values = (event.application_id, stamp_dt.date().isoformat(), stamp_dt.replace(minute=0, second=0, microsecond=0).isoformat())
+            relevant = is_popularity_request(event)
+            if relevant and self.reach_key:
+                reach_item = reach.setdefault((event.application_id, local_day(stamp_dt)),
+                                              {'sketch': ReachSketch(), 'tracked': 0, 'addressed': 0})
+                reach_item['tracked'] += 1
+                if event.remote_addr and reach_item['sketch'].add(event.remote_addr, self.reach_key):
+                    reach_item['addressed'] += 1
             for target, key in ((groups, values[:2]), (hours, (values[0], values[2]))):
                 item = target[key]
                 if target is hours:
                     item['local_day'] = local_day(stamp_dt)
                 item['raw'] += 1
-                item['popular'] += int(is_popularity_request(event))
+                item['popular'] += int(relevant)
                 item['4xx'] += int(400 <= event.status < 500)
                 item['5xx'] += int(500 <= event.status < 600)
                 if event.request_time is not None:
@@ -250,6 +269,29 @@ class StateStore:
                         (application_id, period, item['raw'], item['popular'], item['4xx'], item['5xx'],
                          item['latency'], item['count'], item['last']) +
                         ((item['local_day'],) if table == 'hourly_traffic' else ()))
+            for (application_id, day), item in reach.items():
+                previous = connection.execute(
+                    'SELECT sketch, tracked_requests, addressed_requests FROM daily_reach '
+                    'WHERE application_id=? AND local_day=? AND key_id=?',
+                    (application_id, day, self.reach_key_id),
+                ).fetchone()
+                if previous:
+                    intact = len(previous[0]) == REGISTERS
+                    sketch = ReachSketch(previous[0]) if intact else ReachSketch()
+                    sketch.merge(item['sketch'])
+                    connection.execute(
+                        'UPDATE daily_reach SET sketch=?, tracked_requests=?, addressed_requests=? '
+                        'WHERE application_id=? AND local_day=? AND key_id=?',
+                        (sketch.bytes(), (previous[1] if intact else 0) + item['tracked'],
+                         (previous[2] if intact else 0) + item['addressed'],
+                         application_id, day, self.reach_key_id),
+                    )
+                else:
+                    connection.execute(
+                        'INSERT INTO daily_reach VALUES (?, ?, ?, ?, ?, ?)',
+                        (application_id, day, self.reach_key_id, item['sketch'].bytes(),
+                         item['tracked'], item['addressed']),
+                    )
             connection.execute('''INSERT INTO log_checkpoints(path, device, inode, offset, marker, marker_size, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET device=excluded.device,
                 inode=excluded.inode, offset=excluded.offset, marker=excluded.marker,
@@ -325,6 +367,116 @@ class StateStore:
             }
         return periods
 
+    def record_telemetry_observation(self, observed_at: datetime, source_set: str = 'default') -> None:
+        """Remember a readable source check in one five-minute bucket."""
+        if observed_at.tzinfo is None:
+            raise ValueError('Observation timestamp must include a timezone')
+        utc = observed_at.astimezone(timezone.utc)
+        bucket = utc.replace(minute=utc.minute // 5 * 5, second=0, microsecond=0).isoformat()
+        with self._lock, self._connect() as connection:
+            connection.execute('INSERT OR IGNORE INTO telemetry_observation(source_set, bucket) VALUES (?, ?)',
+                               (source_set, bucket))
+
+    def telemetry_observation_coverage(self, days: int, now: datetime | None = None,
+                                       source_set: str = 'default') -> dict:
+        if days not in (1, 7, 30):
+            raise ValueError('Unsupported coverage window')
+        now = now or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            raise ValueError('Coverage timestamp must include a timezone')
+        now = now.astimezone(timezone.utc)
+        start_day = now.astimezone(REPORT_TIME_ZONE).date() - timedelta(days=days - 1)
+        start = datetime.combine(start_day, datetime.min.time(), REPORT_TIME_ZONE).astimezone(timezone.utc)
+        current_bucket = now.replace(minute=now.minute // 5 * 5, second=0, microsecond=0)
+        expected = max(1, int((current_bucket - start).total_seconds() // 300) + 1)
+        with self._lock, self._connect() as connection:
+            count, first, last = connection.execute(
+                'SELECT COUNT(*), MIN(bucket), MAX(bucket) FROM telemetry_observation '
+                'WHERE source_set=? AND bucket>=? AND bucket<=?',
+                (source_set, start.isoformat(), current_bucket.isoformat()),
+            ).fetchone()
+        first_at = datetime.fromisoformat(first) if first else None
+        last_at = datetime.fromisoformat(last) if last else None
+        ratio = min(1.0, count / expected)
+        return {
+            'period_start_local': start_day.isoformat(),
+            'window_minutes': expected * 5,
+            'observed_minutes': count * 5,
+            'coverage_ratio': round(ratio, 4),
+            'storage_retention_days': self.hourly_retention_days,
+            'first_observed_at': first,
+            'last_observed_at': last,
+            'sufficient': bool(self.hourly_retention_days >= days and ratio >= 0.95 and first_at and last_at
+                               and first_at <= start + timedelta(minutes=15)
+                               and last_at >= current_bucket - timedelta(minutes=10)),
+        }
+
+    def usage_by_application(self, days: int = 30, application_ids: set[str] | None = None) -> dict[str, dict]:
+        if application_ids is not None and not application_ids:
+            return {}
+        start = (datetime.fromisoformat(reporting_today()).date() - timedelta(days=days - 1)).isoformat()
+        ids = tuple(sorted(application_ids)) if application_ids is not None else ()
+        filter_sql = f" AND application_id IN ({','.join('?' for _ in ids)})" if ids else ''
+        with self._lock, self._connect() as connection:
+            traffic = connection.execute(
+                "SELECT application_id, local_day, SUM(raw_requests), SUM(popularity_requests), MIN(hour) "
+                "FROM hourly_traffic WHERE local_day>=? AND application_id<>'' " + filter_sql +
+                " GROUP BY application_id, local_day", (start, *ids),
+            ).fetchall()
+            sketches = connection.execute(
+                'SELECT application_id, local_day, sketch, tracked_requests, addressed_requests '
+                'FROM daily_reach WHERE local_day>=? AND key_id=?' + filter_sql,
+                (start, self.reach_key_id or '', *ids),
+            ).fetchall()
+        result: dict[str, dict] = {}
+        for app_id, day, raw, relevant, first in traffic:
+            item = result.setdefault(app_id, {
+                'application_id': app_id, 'raw_requests': 0, 'requests': 0,
+                'technical_excluded': 0, 'active_days': 0, 'first_observed_hour': None,
+                'tracked_requests': 0, 'addressed_requests': 0,
+                'reach_estimate': None, 'reach_source': 'nginx_remote_addr_estimate' if self.reach_key else 'unavailable',
+            })
+            item['raw_requests'] += raw
+            item['requests'] += relevant
+            item['technical_excluded'] += raw - relevant
+            item['active_days'] += int(relevant > 0)
+            item['first_observed_hour'] = min(item['first_observed_hour'] or first, first)
+        unions: dict[str, ReachSketch] = {}
+        for app_id, _day, data, tracked, addressed in sketches:
+            item = result.get(app_id)
+            if item is None or len(data) != REGISTERS:
+                continue
+            union = unions.setdefault(app_id, ReachSketch())
+            union.merge(ReachSketch(data))
+            item['tracked_requests'] += tracked
+            item['addressed_requests'] += addressed
+        for app_id, item in result.items():
+            relevant = item['requests']
+            if (self.reach_key and relevant > 0 and item['tracked_requests'] == relevant
+                    and item['addressed_requests'] / relevant >= 0.95):
+                item['reach_estimate'] = unions[app_id].estimate()
+            item['address_coverage_ratio'] = round(item['addressed_requests'] / relevant, 4) if relevant else None
+        return result
+
+    def daily_usage(self, application_id: str, days: int = 30) -> list[dict]:
+        rows = self.daily(application_id, days)
+        if not rows or not self.reach_key:
+            return [{**row, 'reach_estimate': None,
+                     'technical_excluded': row['raw_requests'] - row['popularity_requests']} for row in rows]
+        with self._lock, self._connect() as connection:
+            sketches = {day: (data, tracked, addressed) for day, data, tracked, addressed in connection.execute(
+                'SELECT local_day, sketch, tracked_requests, addressed_requests FROM daily_reach '
+                'WHERE application_id=? AND key_id=?', (application_id, self.reach_key_id),
+            )}
+        for row in rows:
+            sketch = sketches.get(row['day'])
+            relevant = row['popularity_requests']
+            row['reach_estimate'] = (ReachSketch(sketch[0]).estimate()
+                                     if sketch and len(sketch[0]) == REGISTERS and relevant and sketch[1] == relevant
+                                     and sketch[2] / relevant >= 0.95 else None)
+            row['technical_excluded'] = row['raw_requests'] - relevant
+        return rows
+
     def last_access(self, application_id: str) -> datetime | None:
         with self._lock, self._connect() as connection:
             row = connection.execute('SELECT MAX(last_access_at) FROM daily_traffic WHERE application_id=?',
@@ -397,10 +549,13 @@ class StateStore:
     def prune(self) -> None:
         day_cutoff = (datetime.now(timezone.utc).date() - timedelta(days=self.retention_days)).isoformat()
         hour_cutoff = (datetime.now(timezone.utc) - timedelta(days=self.hourly_retention_days)).isoformat()
+        reach_cutoff = (datetime.now(timezone.utc).date() - timedelta(days=35)).isoformat()
         event_cutoff = (datetime.now(timezone.utc) - timedelta(days=self.retention_days)).isoformat()
         with self._lock, self._connect() as connection:
             connection.execute('DELETE FROM daily_traffic WHERE day < ?', (day_cutoff,))
             connection.execute('DELETE FROM hourly_traffic WHERE hour < ?', (hour_cutoff,))
+            connection.execute('DELETE FROM daily_reach WHERE local_day < ?', (reach_cutoff,))
+            connection.execute('DELETE FROM telemetry_observation WHERE bucket < ?', (reach_cutoff,))
             connection.execute('DELETE FROM metric_aggregates WHERE (granularity="day" AND period_start < ?) OR (granularity="hour" AND period_start < ?)', (day_cutoff, hour_cutoff))
             connection.execute('DELETE FROM availability_events WHERE observed_at < ?', (event_cutoff,))
             connection.execute('DELETE FROM availability_incidents WHERE started_at < ? AND recovered_at IS NOT NULL', (event_cutoff,))

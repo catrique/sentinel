@@ -287,6 +287,19 @@ class DurableNginxTests(unittest.TestCase):
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_pm2_cluster_instances_share_one_application(self):
+        runtime = type('Runtime', (), {'snapshot': lambda self: RuntimeSnapshot(
+            'pm2', 'available', (
+                ProcessSnapshot('orders-api', 11, 'online', None, None, None, 0, None, 'pm2', (3000,)),
+                ProcessSnapshot('orders-api', 12, 'online', None, None, None, 0, None, 'pm2', (3000,)),
+            ), {'pm2': 'available'})})()
+        nginx = type('Nginx', (), {'snapshot': lambda self: NginxDiscoverySnapshot(
+            'available', (NginxRoute('orders.example.test', '/api/', 'http://127.0.0.1:3000', 3000),), ()
+        )})()
+        apps = DiscoveredApplicationRegistry(runtime, nginx, {'applications': []}).list()
+        self.assertEqual(len([app for app in apps if app.type == 'application']), 1)
+        self.assertEqual(apps[0].runtime.process_names, ('orders-api',))
+
     def test_server_level_root_discovers_static_site(self):
         routes, _ = NginxDiscovery.parse('server { server_name static.example.test; root /srv/site; }')
         self.assertEqual((routes[0].domain, routes[0].path, routes[0].static),

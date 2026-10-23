@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     nginx_config_dir: Path = Path('/etc/nginx')
     nginx_max_events: int = Field(default=200_000, ge=1, le=1_000_000)
     nginx_sample_interval_seconds: float = Field(default=15, ge=1, le=300)
+    reach_client_ip_verified: bool = False
     data_dir: Path = DEFAULT_DATA_DIR
     state_db_path: Path | None = None
     state_backup_path: Path | None = None

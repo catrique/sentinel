@@ -99,15 +99,25 @@ export function ApplicationDetailsPage() {
       ...((app.restarts ?? app.restart_count) > 0 ? [{ label: 'Reinicios', value: formatNumber(app.restarts ?? app.restart_count), description: 'Reinicios reportados pelo runtime.' }] : []),
     ]} />}
 
-    {app.daily_requests?.some((item) => item.popularity_requests > 0) && <Panel title='Utilização · últimos 7 dias' description='Requisições públicas observadas por dia.'><TimeSeriesChart points={app.daily_requests.map((item) => ({ label: item.day, value: item.popularity_requests }))} label='Requisições' unit='requests' /></Panel>}
+    {(app.daily_requests?.length || app.utilization_periods) && <Panel title='Utilização observada' description='Alcance estimado, requisições relevantes e dias ativos em São Paulo.'>
+      {app.utilization_periods && <div className={styles.usagePeriods}>{([1, 7, 30] as const).map((days) => {
+        const period = app.utilization_periods?.[String(days)];
+        if (!period) return null;
+        const excluded = period.raw_requests ? Math.round(period.technical_excluded / period.raw_requests * 100) : 0;
+        return <div key={days}><strong>{days === 1 ? 'Hoje' : `${days} dias`}</strong><span>{period.reach_estimate?.toLocaleString('pt-BR') ?? '—'} endereços est.</span><span>{period.requests.toLocaleString('pt-BR')} requisições · {period.active_days} dias ativos</span><small>{excluded}% tráfego técnico excluído · cobertura observada {Math.round(period.coverage.coverage_ratio * 100)}%</small></div>;
+      })}</div>}
+      {app.daily_requests?.some((item) => item.popularity_requests > 0) && <TimeSeriesChart points={app.daily_requests.map((item) => ({ label: item.day, value: item.popularity_requests }))} label='Requisições relevantes' unit='requests' />}
+      {app.daily_requests?.length ? <div className={styles.usageTable}><table><thead><tr><th>Dia</th><th>Alcance est.</th><th>Requisições</th><th>Excluídas</th></tr></thead><tbody>{app.daily_requests.map((day) => <tr key={day.day}><td>{day.day}</td><td>{day.reach_estimate?.toLocaleString('pt-BR') ?? '—'}</td><td>{day.popularity_requests.toLocaleString('pt-BR')}</td><td>{day.technical_excluded?.toLocaleString('pt-BR') ?? '—'}</td></tr>)}</tbody></table></div> : null}
+      <p className={styles.coverage}>Fonte: log Nginx, campo $remote_addr. Alcance é estimativa de endereços, não de pessoas. Proxies, NAT e múltiplos dispositivos podem distorcer a estimativa; períodos sem esboço íntegro exibem —.</p>
+    </Panel>}
     {availabilitySection.available && app.availability_events?.length ? <Panel title='Disponibilidade' description='Transições registradas pelo Sentinel.'><ol className={styles.events}>{app.availability_events.slice(-8).reverse().map((event, index) => <li key={`${event.observed_at}-${index}`}><strong>{event.status}</strong><time dateTime={event.observed_at}>{formatOptionalDate(event.observed_at)}</time></li>)}</ol></Panel> : null}
 
     {hasHttp && <Panel title='Telemetria HTTP' description='Métricas da janela de log disponível.'>
       <MetricGrid metrics={[
-        { label: 'Requisições hoje', value: formatNumber(app.http.requests_today), description: 'Desde 00:00 UTC nos agregados.' },
+        { label: 'Requisições hoje', value: formatNumber(app.http.requests_today), description: 'Desde 00:00 em São Paulo nos agregados.' },
         { label: 'Últimos 30 dias', value: formatNumber(app.requests_30d), description: 'Soma dos dias observados; confira a cobertura.' },
         { label: 'Última hora', value: formatNumber(app.http.requests_last_hour), description: 'Janela móvel de 60 minutos.' },
-        { label: 'IPs únicos', value: formatNumber(app.http.unique_ips_today), description: 'Endereços válidos observados hoje.' },
+        { label: 'IPs na janela recente', value: formatNumber(app.http.unique_ips_today), description: 'Endereços observados em memória; não identifica pessoas.' },
         { label: 'Erros 5xx', value: formatNumber(app.http.errors['5xx']), description: 'Respostas HTTP de servidor.' },
         { label: 'Taxa de erro', value: formatPercent(app.http.errors.error_rate_percent), description: `${formatNumber(app.http.errors['4xx'])} respostas 4xx.` },
       ]} />
