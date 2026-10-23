@@ -9,6 +9,7 @@ import { MetricGrid } from '../../../../shared/components/MetricGrid/MetricGrid'
 import { PageContainer } from '../../../../shared/components/PageContainer/PageContainer';
 import { Panel } from '../../../../shared/components/Panel/Panel';
 import { formatBytes } from '../../../../shared/formatters/format-bytes';
+import { formatDateTime } from '../../../../shared/formatters/format-date-time';
 import { formatPercentage } from '../../../../shared/formatters/format-percentage';
 import { formatUptime } from '../../../database/helpers/database-format';
 import { useApplications } from '../../../applications/hooks/use-applications';
@@ -108,7 +109,7 @@ export function DashboardPage() {
           { label: 'Aplicações', value: appItems.length ? String(appItems.length) : applications ? '0' : '—', description: `${online} online · ${offline} indisponíveis` },
           { label: 'Requisições hoje', value: requestTotal === null ? '—' : requestTotal.toLocaleString('pt-BR'), description: requestTotal === null ? 'Telemetria HTTP indisponível' : 'Soma das aplicações monitoradas' },
         ]} />
-        <p className={styles.updated}>Última amostra: {remote ? snapshot?.observed_at ? new Date(snapshot.observed_at).toLocaleString('pt-BR') : '—' : overview?.sampled_at ? new Date(overview.sampled_at).toLocaleString('pt-BR') : '—'}</p>
+        <p className={styles.updated}>Última amostra: {remote ? snapshot?.observed_at ? formatDateTime(snapshot.observed_at) : '—' : overview?.sampled_at ? formatDateTime(overview.sampled_at) : '—'}</p>
         <Panel title='Saúde das coletas' description='Estado reportado pelos coletores do Sentinel.'>
           {remote && snapshot ? <div className={styles.collectors}>{Object.entries(snapshot.collectors).map(([key, value]) => {
             const state = typeof value === 'string' ? value : value && typeof value === 'object' ? Object.entries(value).map(([name, status]) => `${name}: ${String(status)}`).join(' · ') : 'indisponível';

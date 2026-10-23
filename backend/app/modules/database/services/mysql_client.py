@@ -1,6 +1,7 @@
 """Read only MySQL status, connections and bounded Performance Schema ranking."""
 
 import re
+from datetime import datetime, timezone
 from typing import Any
 
 import pymysql
@@ -53,6 +54,7 @@ class MysqlClient:
                 read_timeout=settings.mysql_connect_timeout,
                 write_timeout=settings.mysql_connect_timeout,
                 autocommit=True, charset='utf8mb4', cursorclass=DictCursor,
+                init_command="SET time_zone = '+00:00'",
             )
         except Exception as error:
             self._diagnostics.failed('connection', error)
@@ -239,6 +241,15 @@ class MysqlClient:
                      'sent': optional_integer(row.get('rows_sent'))},
             'errors': optional_integer(row.get('errors')),
             'warnings': optional_integer(row.get('warnings')),
-            'first_seen': row.get('first_seen'), 'last_seen': row.get('last_seen'),
-            'last_execution_at': row.get('last_seen'),
+            'first_seen': self._utc_timestamp(row.get('first_seen')),
+            'last_seen': self._utc_timestamp(row.get('last_seen')),
+            'last_execution_at': self._utc_timestamp(row.get('last_seen')),
         }
+
+    @staticmethod
+    def _utc_timestamp(value: Any) -> Any:
+        # Performance Schema TIMESTAMP values arrive without tzinfo in PyMySQL.
+        # The connection session is UTC, so annotate those values before serialization.
+        if isinstance(value, datetime) and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value

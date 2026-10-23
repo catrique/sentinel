@@ -8,7 +8,7 @@ export class GetDatabaseQueryDigestsQuery implements IQuery<DatabaseQueryDigests
 
   execute(handler: QueriesHandlerService): Observable<DatabaseQueryDigests> {
     const query = new URLSearchParams({
-      sort: this.parameters.sort ?? 'total_ms',
+      sort: this.parameters.sort ?? 'average_ms',
       direction: this.parameters.direction ?? 'desc',
       page: String(this.parameters.page ?? 1),
       page_size: String(this.parameters.pageSize ?? 25),

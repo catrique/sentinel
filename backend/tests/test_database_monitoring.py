@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 
 from app.core.config import Settings
@@ -81,6 +82,16 @@ class MysqlV2Tests(unittest.TestCase):
         self.assertTrue(normal['high_cost'])
         self.assertFalse(normal['transactional'])
         self.assertTrue(client._normalize_digest(row | {'query_text': 'COMMIT'})['transactional'])
+
+    def test_digest_timestamps_have_utc_offset_for_frontend_conversion(self):
+        client = MysqlClient(settings())
+        with patch('app.modules.database.services.mysql_client.pymysql.connect') as connect:
+            client._connection()
+        self.assertEqual(connect.call_args.kwargs['init_command'], "SET time_zone = '+00:00'")
+        naive = datetime(2026, 10, 23, 14, 55, 1)
+        digest = client._normalize_digest({'query_text': 'SELECT ?', 'last_seen': naive, 'first_seen': naive})
+        self.assertEqual(digest['last_execution_at'], naive.replace(tzinfo=timezone.utc))
+        self.assertEqual(digest['last_seen'].isoformat(), '2026-10-23T14:55:01+00:00')
 
     def test_sampler_reads_cached_snapshots_without_client_calls(self):
         client = Mock()

@@ -2,6 +2,7 @@ import { DataTable } from '../../../../shared/components/DataTable/DataTable';
 import type { TableColumn } from '../../../../shared/components/DataTable/DataTable.types';
 import { HttpStatusBadge } from '../../../../shared/components/HttpStatusBadge/HttpStatusBadge';
 import { StatusBadge } from '../../../../shared/components/StatusBadge/StatusBadge';
+import { formatDateTime } from '../../../../shared/formatters/format-date-time';
 import { formatMs } from '../../../../shared/utils/format';
 import type { ApplicationRecentAccess } from '../../models/application.model';
 import styles from './ApplicationRecentAccessTable.module.css';
@@ -11,10 +12,8 @@ const columns: TableColumn<ApplicationRecentAccess>[] = [
     key: 'time',
     label: 'Horário',
     render: (row) => (
-      <time dateTime={row.timestamp} title={new Date(row.timestamp).toLocaleString('pt-BR')}>
-        {new Intl.DateTimeFormat('pt-BR', { timeStyle: 'medium' }).format(
-          new Date(row.timestamp),
-        )}
+      <time dateTime={row.timestamp} title={formatDateTime(row.timestamp)}>
+        {formatDateTime(row.timestamp, { dateStyle: undefined })}
       </time>
     ),
   },
