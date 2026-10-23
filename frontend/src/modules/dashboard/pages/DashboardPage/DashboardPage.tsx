@@ -18,9 +18,13 @@ import { useServerOverview } from '../../../server/hooks/use-server-overview';
 import { queriesHandler } from '../../../../shared/networking/queries/queries-handler.service';
 import styles from './DashboardPage.module.css';
 
+type TrafficCoverage = { period_start_local: string; first_observed_hour: string | null; last_access_at: string | null; partial: boolean };
+
 type ManagementHistory = {
   requests: { day: string; requests: number; raw_requests: number; errors_5xx: number }[];
   requests_state: string;
+  requests_coverage: TrafficCoverage;
+  requests_coverage_by_period: Record<'today' | '7d' | '30d', TrafficCoverage>;
   incidents: { application_id: string; started_at: string; recovered_at: string | null; duration_seconds: number | null }[];
   application_ranking: { application_id: string; display_name: string; requests: number; errors_5xx: number }[];
   least_used_applications: { application_id: string; display_name: string; requests: number; errors_5xx: number }[];
@@ -66,6 +70,10 @@ export function DashboardPage() {
   const memory = remote ? snapshot?.system.memory_percent : overview?.memory.percent;
   const hasHttpHistory = !remote && Boolean(history?.requests.length);
   const hasHttpRanking = !remote && Boolean(history?.application_ranking.length);
+  const mostUsedIds = new Set(history?.application_ranking.slice(0, 5).map((app) => app.application_id) ?? []);
+  const leastDistinct = history?.least_used_applications.filter((app) => !mostUsedIds.has(app.application_id)) ?? [];
+  const monthlyObserved = !remote && history && (history.requests.length > 0 || ['available', 'empty'].includes(history.requests_state))
+    ? history.requests.reduce((sum, day) => sum + day.requests, 0) : null;
 
   return (
     <PageContainer title='Visão Geral' description={`Saúde e atividade${selected ? ` de ${selected.hostname}` : ' do host monitorado'}.`}>
@@ -78,24 +86,25 @@ export function DashboardPage() {
       {!remote && !overview && !hostError ? <LoadingState message='Aguardando métricas do host…' /> : remote && !snapshot ? (remoteError ? <EmptyState title='Snapshot remoto indisponível' description={remoteError} /> : <LoadingState message='Aguardando snapshot do agente…' />) : <>
         {mode === 'managerial' && <>
           <MetricGrid metrics={[
-            { label: 'Requisições hoje', value: requestTotal?.toLocaleString('pt-BR') ?? '—', description: requestTotal === null ? 'Telemetria HTTP indisponível' : 'Soma observada nas aplicações' },
-            { label: 'Requisições no mês', value: !remote && history && history.requests_state === 'available' ? history.requests.reduce((sum, day) => sum + day.requests, 0).toLocaleString('pt-BR') : '—', description: remote ? 'Histórico remoto ainda não coletado pela Central' : history?.requests_state === 'available' ? 'Agregado dos dias observados nos últimos 30 dias' : history?.requests_state ?? historyError ?? 'Aguardando dados persistidos' },
+            { label: 'Tráfego bruto hoje', value: requestTotal?.toLocaleString('pt-BR') ?? '—', description: requestTotal === null ? 'Telemetria HTTP indisponível' : 'Requisições observadas nas aplicações' },
+            { label: 'Utilização observada em 30 dias', value: monthlyObserved?.toLocaleString('pt-BR') ?? '—', description: remote ? 'Histórico remoto ainda não coletado pela Central' : history?.requests_coverage?.first_observed_hour ? `Desde ${formatDateTime(history.requests_coverage.first_observed_hour)} · cobertura parcial` : historyError ?? 'Sem tráfego observado no período · cobertura parcial' },
             { label: 'Incidentes em 30 dias', value: history?.incidents.length.toLocaleString('pt-BR') ?? '—', description: 'Quedas confirmadas por coleta contínua' },
             { label: 'Aplicações ativas', value: `${online}`, description: `${offline} offline ou degradadas` },
           ]} />
           {historyError && <p className={styles.error}>{historyError}</p>}
-          {!hasHttpHistory && !hasHttpRanking && <p className={styles.notice}>Telemetria HTTP sem dados válidos. Estado da fonte: {remote ? 'histórico remoto indisponível' : diagnostics?.collectors.nginx_log?.state ?? history?.requests_state ?? 'aguardando diagnóstico'}. Consulte a Visão Técnica para investigar a coleta.</p>}
-          {hasHttpHistory && <Panel title='Tendência de requisições' description={`Agregados diários · retenção ${history?.retention_days ?? 365} dias`}>
+          {hasHttpHistory && history?.requests_state !== 'available' && <p className={styles.notice}>Histórico observado preservado. Fonte HTTP atual: {history?.requests_state ?? 'indisponível'}; a cobertura do período pode estar incompleta.</p>}
+          {!hasHttpHistory && !hasHttpRanking && <p className={styles.notice}>{monthlyObserved === 0 ? 'Nenhuma requisição relevante observada no período.' : 'Telemetria HTTP sem dados válidos.'} Estado da fonte: {remote ? 'histórico remoto indisponível' : diagnostics?.collectors.nginx_log?.state ?? history?.requests_state ?? 'aguardando diagnóstico'}. Consulte a Visão Técnica para investigar a coleta.</p>}
+          {hasHttpHistory && <Panel title='Tendência de utilização' description='Requisições relevantes observadas por dia em São Paulo · cobertura parcial'>
             {remote ? <EmptyState title='Histórico remoto indisponível' description='Agente ainda envia apenas snapshot atual; Central não persiste histórico remoto.' /> : history?.requests.length ? <div className={styles.trend}>{history.requests.slice(-14).map((day) => {
               const max = Math.max(1, ...history.requests.map((item) => item.requests));
-              return <div className={styles.trendDay} key={day.day} title={`${day.day}: ${day.requests} requisições`}><div className={styles.bar} style={{ height: `${Math.max(3, day.requests / max * 100)}%` }} /><span>{day.day.slice(8)}</span></div>;
+              return <div className={styles.trendDay} key={day.day} title={`${day.day}: ${day.requests} requisições relevantes observadas`}><div className={styles.bar} style={{ height: `${Math.max(3, day.requests / max * 100)}%` }} /><span>{day.day.slice(8)}</span></div>;
             })}</div> : <EmptyState title='Histórico ainda não disponível' description='Os agregados aparecem após as primeiras coletas.' />}
           </Panel>}
           {hasHttpRanking && <Panel title='Aplicações mais utilizadas' description='Ranking dos últimos 30 dias, sem health checks e tráfego interno'>
             {history?.application_ranking.length ? <div className={styles.ranking}>{history.application_ranking.slice(0, 5).map((app) => <Link to={`/applications/${app.application_id}`} key={app.application_id}><span>{app.display_name}</span><strong>{app.requests.toLocaleString('pt-BR')} req.</strong></Link>)}</div> : <EmptyState title='Ranking sem dados' description='Telemetria HTTP agregada ainda não disponível.' />}
           </Panel>}
-          {hasHttpRanking && <Panel title='Aplicações menos utilizadas' description='Menores volumes entre aplicações com requisições observadas'>
-            {history?.least_used_applications.length ? <div className={styles.ranking}>{history.least_used_applications.map((app) => <Link to={`/applications/${app.application_id}`} key={app.application_id}><span>{app.display_name}</span><strong>{app.requests.toLocaleString('pt-BR')} req.</strong></Link>)}</div> : <EmptyState title='Ranking sem dados' description='Não há volumes HTTP observados para ordenar.' />}
+          {hasHttpRanking && leastDistinct.length > 0 && <Panel title='Aplicações menos utilizadas' description='Menores volumes observados, sem repetir as mais utilizadas'>
+            <div className={styles.ranking}>{leastDistinct.map((app) => <Link to={`/applications/${app.application_id}`} key={app.application_id}><span>{app.display_name}</span><strong>{app.requests.toLocaleString('pt-BR')} req.</strong></Link>)}</div>
           </Panel>}
           <div className={styles.links}><Link to='/applications'>Investigar aplicações</Link><Link to='/database'>Abrir Top 10 SQL</Link></div>
         </>}

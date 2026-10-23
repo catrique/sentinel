@@ -29,6 +29,11 @@ SQL_PRIVATE_TOKENS = re.compile(
 NUMBER_LITERAL = re.compile(r'(?<![\w.])(?:0x[0-9a-f]+|\d+(?:\.\d+)?(?:e[+-]?\d+)?)(?![\w.])', re.I)
 CONNECTION_ERRORS = {1040, 1927, 2002, 2003, 2006, 2013, 2055, 4031}
 RANKING_LIMIT = 500
+RANKING_ORDER_COLUMNS = {
+    'total_ms': 'SUM_TIMER_WAIT',
+    'average_ms': 'AVG_TIMER_WAIT',
+    'executions': 'COUNT_STAR',
+}
 
 
 class MysqlClientError(Exception):
@@ -184,17 +189,25 @@ class MysqlClient:
                     f'{column} AS `{alias}`' if column.casefold() in available else f'NULL AS `{alias}`'
                     for alias, column in columns.items()
                 ]
-                rows = self._fetch(
-                    cursor,
-                    f"SELECT {', '.join(projections)} FROM {table} "
-                    'WHERE DIGEST_TEXT IS NOT NULL '
-                    'ORDER BY SUM_TIMER_WAIT DESC LIMIT %s',
-                    (RANKING_LIMIT + 1,), 'ranking',
-                )
-                if rows is None:
-                    return None
-                limited = len(rows) > RANKING_LIMIT
-                return [self._normalize_digest(row) for row in rows[:RANKING_LIMIT]], limited
+                selected: dict[tuple, dict] = {}
+                limited = False
+                for metric, column in RANKING_ORDER_COLUMNS.items():
+                    order_column = (column if column.casefold() in available else
+                                    'SUM_TIMER_WAIT / NULLIF(COUNT_STAR, 0)')
+                    rows = self._fetch(
+                        cursor,
+                        f"SELECT {', '.join(projections)} FROM {table} "
+                        'WHERE DIGEST_TEXT IS NOT NULL '
+                        f'ORDER BY {order_column} DESC LIMIT %s',
+                        (RANKING_LIMIT + 1,), f'ranking_{metric}',
+                    )
+                    if rows is None:
+                        return None
+                    limited = limited or len(rows) > RANKING_LIMIT
+                    for row in rows[:RANKING_LIMIT]:
+                        key = (row.get('schema'), row.get('digest'), row.get('query_text'))
+                        selected[key] = row
+                return [self._normalize_digest(row) for row in selected.values()], limited
         except MysqlClientError:
             return None
         except Exception as error:

@@ -3,6 +3,8 @@ from datetime import datetime, timedelta, timezone
 from math import ceil, floor
 from typing import Iterable
 
+from app.core.reporting_time import REPORT_TIME_ZONE
+from app.modules.requests.services.usage_classification import is_popularity_request
 from app.modules.requests.entities.request_event import RequestEvent
 
 PERIODS = {
@@ -377,6 +379,8 @@ class RequestStatistics:
     def top_applications(cls, events: tuple[RequestEvent, ...]) -> list[dict]:
         grouped: dict[tuple[str | None, str], list[RequestEvent]] = defaultdict(list)
         for event in events:
+            if not event.application_id or not is_popularity_request(event):
+                continue
             grouped[(event.application_id, event.application_name)].append(event)
         items = []
         for (application_id, application_name), group in grouped.items():
@@ -420,9 +424,10 @@ class RequestStatistics:
 
     @staticmethod
     def _time_boundaries(now: datetime | None) -> tuple[datetime, datetime]:
-        local_now = now or datetime.now().astimezone()
-        if local_now.tzinfo is None:
-            local_now = local_now.replace(tzinfo=timezone.utc)
+        instant = now or datetime.now(timezone.utc)
+        if instant.tzinfo is None:
+            raise ValueError('Timestamp de referência deve incluir timezone.')
+        local_now = instant.astimezone(REPORT_TIME_ZONE)
         now_utc = local_now.astimezone(timezone.utc)
         today_start = local_now.replace(
             hour=0,

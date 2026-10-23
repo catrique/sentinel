@@ -54,6 +54,8 @@ class MonitoringOverviewResponse(BaseModel):
 class ManagementHistoryResponse(BaseModel):
     requests: list[dict]
     requests_state: str
+    requests_coverage: dict
+    requests_coverage_by_period: dict[str, dict]
     incidents: list[dict]
     application_ranking: list[dict]
     least_used_applications: list[dict]
@@ -222,9 +224,12 @@ async def overview_history(
                     if item.type == 'application'}
     ranking = [{**item, 'display_name': applications.get(item['application_id'], item['application_id'])}
                for item in store.application_totals(30) if item['application_id'] in applications]
+    coverage = store.traffic_coverage_periods(set(applications))
     return ManagementHistoryResponse(
-        requests=store.daily_totals(30),
+        requests=store.daily_totals(30, set(applications)),
         requests_state=request.app.state.nginx_access_log_repository.current().state,
+        requests_coverage=coverage['30d'],
+        requests_coverage_by_period=coverage,
         incidents=store.incidents(30),
         application_ranking=ranking[:10],
         least_used_applications=sorted(ranking, key=lambda item: item['requests'])[:5],

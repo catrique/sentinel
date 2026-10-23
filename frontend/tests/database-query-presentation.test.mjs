@@ -30,6 +30,8 @@ test('duration uses milliseconds or seconds without rounding away useful precisi
 
 test('SQL timestamps use Sao Paulo regardless of the browser timezone', () => {
   assert.equal(formatSqlDateTime('2026-10-23T14:55:01+00:00'), '23/10/2026, 11:55:01');
+  assert.equal(formatSqlDateTime('2026-10-23T11:55:01-03:00'), '23/10/2026, 11:55:01');
+  assert.equal(formatSqlDateTime('2026-10-23T11:55:01'), '—');
 });
 
 test('origin labels and detail explanations reflect the payload evidence', () => {

@@ -236,13 +236,14 @@ class MysqlMetricsSampler:
                 return 0
             return item.get(field) or 0
         normal.sort(key=sort_key, reverse=parameters.get('direction', 'desc') == 'desc')
+        transactional.sort(key=sort_key, reverse=parameters.get('direction', 'desc') == 'desc')
         total = len(normal)
         return DatabaseQueryDigestsResponse(
             status=status,
             message=('Ranking acumulado do Performance Schema.' if status == 'available'
                      else 'Ranking indisponível; última coleta válida pode estar desatualizada.'),
             sampled_at=sampled_at, items=normal[(page - 1) * size:page * size],
-            transactional_items=transactional, coverage_limited=limited,
+            transactional_items=transactional[:size], coverage_limited=limited,
             page=page, page_size=size, total=total,
             total_pages=math.ceil(total / size) if total else 0,
         )

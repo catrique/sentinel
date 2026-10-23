@@ -185,6 +185,10 @@ class ApplicationProcessMetricsSamplerTests(unittest.TestCase):
 
 
 class ApplicationMonitoringServiceTests(unittest.TestCase):
+    def test_invalid_log_format_is_unavailable_in_application_summary(self) -> None:
+        snapshot = RepositorySnapshot((), 'invalid_format', 1, False)
+        self.assertEqual(ApplicationMonitoringService._request_telemetry_status(snapshot), 'unavailable')
+
     def setUp(self) -> None:
         self.registry = ApplicationRegistry.from_config(
             {
@@ -287,6 +291,9 @@ class ApplicationMonitoringServiceTests(unittest.TestCase):
 
         self.assertEqual(item.request_telemetry_status, 'active')
         self.assertEqual(item.requests_today, 0)
+        self.assertEqual(item.requests_last_7_days, 0)
+        self.assertEqual(item.popularity_requests_last_7_days, 0)
+        self.assertIsNone(item.requests_last_24_hours)
         self.assertEqual(item.requests_last_hour, 0)
         self.assertEqual(item.unique_ips_today, 0)
         self.assertIsNone(item.last_access_at)
@@ -299,6 +306,7 @@ class ApplicationMonitoringServiceTests(unittest.TestCase):
         item = self.service(repository_state='missing').list_applications()[0]
         self.assertEqual(item.request_telemetry_status, 'unavailable')
         self.assertIsNone(item.requests_today)
+        self.assertIsNone(item.requests_last_7_days)
         self.assertIsNone(item.unique_ips_today)
         self.assertIsNone(item.last_access_ip)
         self.assertIsNone(item.p95_ms)
@@ -376,6 +384,9 @@ class ApplicationsEndpointsTests(unittest.TestCase):
         self.assertEqual(history.status_code, 200)
         self.assertEqual(history.json()['retention_days'], 365)
         self.assertIn('least_used_applications', history.json())
+        self.assertTrue(history.json()['requests_coverage']['partial'])
+        self.assertIn('period_start_local', history.json()['requests_coverage'])
+        self.assertEqual(set(history.json()['requests_coverage_by_period']), {'today', '7d', '30d'})
         missing = self.client.get('/api/applications/missing', headers=self.headers)
         self.assertEqual(missing.status_code, 404)
 

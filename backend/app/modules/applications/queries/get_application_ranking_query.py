@@ -27,6 +27,7 @@ class GetApplicationRankingQuery(BaseQuery[ApplicationRankingResponse]):
         ordered = sorted(
             (item for item in applications
              if item.popularity_requests_last_7_days is not None
+             and item.request_telemetry_status == 'active'
              and (any(not route.startswith('/sentinel') for route in item.routes)
                   or (item.requests_last_7_days or 0) > 0)),
             key=lambda item: (item.popularity_requests_last_7_days, item.name),

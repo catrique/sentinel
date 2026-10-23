@@ -125,7 +125,7 @@ export function DatabasePage() {
             : !ranking.data ? <LoadingState message='Aguardando Performance Schema…' />
             : ranking.data.status !== 'available' ? <EmptyState title='Ranking SQL indisponível' description={ranking.data.message} />
             : <DigestTable items={rankedItems} onSelect={setSelectedQuery} />}
-          {ranking.data?.coverage_limited && <p className={styles.rankingNote}>A coleta prioriza os 500 digests com maior tempo acumulado; a ordenação por tempo médio considera somente esse conjunto.</p>}
+          {ranking.data?.coverage_limited && <p className={styles.rankingNote}>A coleta considera até 500 digests por critério: tempo médio, tempo acumulado e execuções. Filtros podem ter cobertura parcial fora desses conjuntos.</p>}
           {ranking.data?.sampled_at && <p className={styles.updated}>Snapshot atualizado {formatSqlDateTime(ranking.data.sampled_at)}</p>}
         </>}
       </Panel>

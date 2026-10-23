@@ -12,6 +12,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings, get_settings
+from app.core.reporting_time import local_day
 from app.core.security import hash_password
 from app.modules.requests.entities.request_event import RequestEvent
 from app.modules.requests.parsers.nginx_json_log_parser import NginxJsonLogParser
@@ -127,6 +128,10 @@ class NginxJsonLogParserTests(unittest.TestCase):
         assert parsed is not None
         self.assertEqual(parsed.timestamp.isoformat(), '2026-10-22T13:00:00+00:00')
         self.assertEqual(parsed.method, 'GET')
+
+    def test_log_timestamp_without_offset_is_rejected(self) -> None:
+        self.assertIsNone(self.parser.parse(log_line(timestamp='2026-10-23T11:55:01')))
+        self.assertEqual(self.parser.invalid_lines, 1)
 
     def test_conventional_combined_log_has_no_invented_latency(self) -> None:
         parsed = self.parser.parse('192.0.2.10 - - [22/Oct/2026:10:00:00 -0300] '
@@ -296,6 +301,17 @@ class ApplicationMatcherTests(unittest.TestCase):
 
 
 class RequestStatisticsTests(unittest.TestCase):
+    def test_today_uses_sao_paulo_for_utc_and_offset_instants(self) -> None:
+        now = datetime(2026, 10, 23, 3, 2, tzinfo=timezone.utc)
+        events = (
+            event(timestamp=datetime(2026, 10, 23, 2, 59, tzinfo=timezone.utc)),
+            event(timestamp=datetime(2026, 10, 23, 0, 1, tzinfo=timezone(timedelta(hours=-3)))),
+        )
+        self.assertEqual(RequestStatistics.application_telemetry(events, now)['requests_today'], 1)
+        with self.assertRaises(ValueError):
+            RequestStatistics.application_telemetry(events, datetime(2026, 10, 23, 3, 2))
+        self.assertEqual(local_day(datetime(2018, 11, 5, 2, 30, tzinfo=timezone.utc)), '2018-11-05')
+
     def test_percentiles_use_interpolation(self) -> None:
         values = list(range(1, 101))
         self.assertEqual(RequestStatistics.percentile(values, 0.50), 50.5)
@@ -309,6 +325,16 @@ class RequestStatisticsTests(unittest.TestCase):
         overview = RequestStatistics.overview(events, now)
         self.assertEqual(overview['status_groups'], {'2xx': 1, '3xx': 1, '4xx': 1, '5xx': 1})
         self.assertEqual(overview['error_rate_percent'], 50)
+
+    def test_live_application_ranking_uses_utilization_definition(self) -> None:
+        items = (
+            event(remote_addr='8.8.8.8'),
+            event(remote_addr='8.8.8.8', uri='/example-app/health'),
+            event(remote_addr='8.8.8.8', application_id=None),
+        )
+        ranking = RequestStatistics.top_applications(items)
+        self.assertEqual(len(ranking), 1)
+        self.assertEqual(ranking[0]['requests'], 1)
 
     def test_latency_summary_contains_all_percentiles(self) -> None:
         events = tuple(event(request_time=value / 1_000) for value in (10, 20, 30, 40, 100))

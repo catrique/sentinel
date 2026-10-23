@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
 from app.core.config import Settings
@@ -92,6 +92,8 @@ class MysqlV2Tests(unittest.TestCase):
         digest = client._normalize_digest({'query_text': 'SELECT ?', 'last_seen': naive, 'first_seen': naive})
         self.assertEqual(digest['last_execution_at'], naive.replace(tzinfo=timezone.utc))
         self.assertEqual(digest['last_seen'].isoformat(), '2026-10-23T14:55:01+00:00')
+        aware = datetime(2026, 10, 23, 11, 55, 1, tzinfo=timezone(-timedelta(hours=3)))
+        self.assertIs(client._utc_timestamp(aware), aware)
 
     def test_sampler_reads_cached_snapshots_without_client_calls(self):
         client = Mock()
@@ -144,6 +146,64 @@ class MysqlV2Tests(unittest.TestCase):
         self.assertEqual(response.total, 1)
         self.assertEqual(response.items[0].digest, 'b')
         self.assertEqual(response.transactional_items[0].digest, 'a')
+
+    def test_average_top_ten_can_be_outside_total_top_500(self):
+        class Cursor:
+            description = [('DIGEST_TEXT',), ('COUNT_STAR',), ('SUM_TIMER_WAIT',),
+                           ('AVG_TIMER_WAIT',), ('SCHEMA_NAME',), ('DIGEST',)]
+            statements = []
+            current = ''
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def execute(self, sql, *_):
+                self.current = sql
+                self.statements.append(sql)
+
+            def fetchall(self):
+                if 'ORDER BY SUM_TIMER_WAIT' in self.current:
+                    return [dict(digest=f'total-{index}', schema='app', query_text='SELECT ?',
+                                 executions=1, total_timer_ps=1_000_000_000_000-index,
+                                 average_timer_ps=1_000_000_000)
+                            for index in range(501)]
+                if 'ORDER BY AVG_TIMER_WAIT' in self.current:
+                    return [dict(digest='slow-average', schema='app', query_text='SELECT ?',
+                                 executions=1, total_timer_ps=10_000_000_000,
+                                 average_timer_ps=10_000_000_000)]
+                return []
+
+        class Connection:
+            def __init__(self, cursor):
+                self._cursor = cursor
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def cursor(self):
+                return self._cursor
+
+        client = MysqlClient(settings())
+        cursor = Cursor()
+        client._connection = lambda: Connection(cursor)
+        result = client.collect_ranking()
+        self.assertIsNotNone(result)
+        rows, limited = result
+        self.assertTrue(limited)
+        self.assertEqual(len(rows), 501)
+        sampler = MysqlMetricsSampler(settings(), Mock(), MysqlMetricsCollector(), Mock())
+        sampler.client.collect_ranking.return_value = result
+        sampler.rank_once()
+        response = sampler.get_query_digests(sort='average_ms', page_size=10)
+        self.assertEqual(response.items[0].digest, 'slow-average')
+        self.assertEqual(sum('ORDER BY' in sql for sql in cursor.statements), 3)
+        self.assertTrue(all('LIMIT %s' in sql for sql in cursor.statements if 'ORDER BY' in sql))
 
 
 if __name__ == '__main__':

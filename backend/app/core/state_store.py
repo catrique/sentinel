@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import hashlib
 import json
 import logging
@@ -18,28 +17,10 @@ from pathlib import Path
 from typing import Iterator
 
 from app.modules.requests.entities.request_event import RequestEvent
+from app.modules.requests.services.usage_classification import is_popularity_request
+from app.core.reporting_time import local_day, today as reporting_today
 
 logger = logging.getLogger(__name__)
-
-
-def is_popularity_request(event: RequestEvent) -> bool:
-    if not event.use_for_popularity:
-        return False
-    path = event.uri.split('?', 1)[0].rstrip('/').lower()
-    if path in {'/health', '/api/health', '/status', '/api/status', '/metrics', '/api/metrics'}:
-        return False
-    if path.startswith(('/sentinel/', '/sentinel-api/')) or path in {'/sentinel', '/sentinel-api'}:
-        return False
-    if path.endswith(('/health', '/healthz', '/ready', '/readiness', '/liveness')):
-        return False
-    if event.remote_addr:
-        try:
-            address = ipaddress.ip_address(event.remote_addr)
-        except ValueError:
-            return False
-        if not address.is_global:
-            return False
-    return True
 
 
 class StateStore:
@@ -61,6 +42,11 @@ class StateStore:
             "CREATE INDEX IF NOT EXISTS availability_incidents_time ON availability_incidents(started_at DESC)",
         ),
         ("ALTER TABLE log_checkpoints ADD COLUMN marker_size INTEGER NOT NULL DEFAULT 0",),
+        (
+            "ALTER TABLE hourly_traffic ADD COLUMN local_day TEXT",
+            "CREATE INDEX IF NOT EXISTS hourly_traffic_local_day ON hourly_traffic(local_day, application_id)",
+            "CREATE INDEX IF NOT EXISTS hourly_traffic_application_local_day ON hourly_traffic(application_id, local_day)",
+        ),
     )
 
     def __init__(self, path: Path, retention_days: int = 365, hourly_retention_days: int = 90) -> None:
@@ -113,9 +99,9 @@ class StateStore:
                 connection.execute('PRAGMA synchronous=FULL')
                 connection.execute('PRAGMA busy_timeout=5000')
                 connection.execute('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)')
-                current = connection.execute('SELECT COALESCE(MAX(version), 0) FROM schema_migrations').fetchone()[0]
+                applied = {row[0] for row in connection.execute('SELECT version FROM schema_migrations')}
                 for version, statements in enumerate(self.MIGRATIONS, start=1):
-                    if version <= current:
+                    if version in applied:
                         continue
                     connection.execute('BEGIN IMMEDIATE')
                     try:
@@ -134,6 +120,13 @@ class StateStore:
                                     'UPDATE log_checkpoints SET marker=?, marker_size=? WHERE path=?',
                                     (hashlib.sha256(raw).digest(), len(raw), path),
                                 )
+                        if version == 4:
+                            rows = connection.execute('SELECT application_id, hour FROM hourly_traffic').fetchall()
+                            connection.executemany(
+                                'UPDATE hourly_traffic SET local_day=? WHERE application_id=? AND hour=?',
+                                ((local_day(datetime.fromisoformat(hour)), app_id, hour)
+                                 for app_id, hour in rows),
+                            )
                         connection.execute('INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)',
                                            (version, datetime.now(timezone.utc).isoformat()))
                         connection.commit()
@@ -221,11 +214,15 @@ class StateStore:
         hours: dict[tuple[str, str], dict] = defaultdict(lambda: {'raw': 0, 'popular': 0, '4xx': 0, '5xx': 0,
             'latency': 0.0, 'count': 0, 'last': None})
         for event in events:
+            if not event.application_id:
+                continue
             stamp_dt = event.timestamp.astimezone(timezone.utc)
             stamp = stamp_dt.isoformat()
-            values = (event.application_id or '', stamp_dt.date().isoformat(), stamp_dt.replace(minute=0, second=0, microsecond=0).isoformat())
+            values = (event.application_id, stamp_dt.date().isoformat(), stamp_dt.replace(minute=0, second=0, microsecond=0).isoformat())
             for target, key in ((groups, values[:2]), (hours, (values[0], values[2]))):
                 item = target[key]
+                if target is hours:
+                    item['local_day'] = local_day(stamp_dt)
                 item['raw'] += 1
                 item['popular'] += int(is_popularity_request(event))
                 item['4xx'] += int(400 <= event.status < 500)
@@ -239,9 +236,11 @@ class StateStore:
             for table, values in (('daily_traffic', groups), ('hourly_traffic', hours)):
                 period_column = 'day' if table == 'daily_traffic' else 'hour'
                 for (application_id, period), item in values.items():
+                    local_column = ', local_day' if table == 'hourly_traffic' else ''
+                    local_value = ', ?' if table == 'hourly_traffic' else ''
                     connection.execute(f'''INSERT INTO {table} (application_id, {period_column}, raw_requests,
-                        popularity_requests, http_4xx, http_5xx, latency_total_ms, latency_count, last_access_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(application_id, {period_column}) DO UPDATE SET
+                        popularity_requests, http_4xx, http_5xx, latency_total_ms, latency_count, last_access_at{local_column})
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?{local_value}) ON CONFLICT(application_id, {period_column}) DO UPDATE SET
                         raw_requests=raw_requests+excluded.raw_requests,
                         popularity_requests=popularity_requests+excluded.popularity_requests,
                         http_4xx=http_4xx+excluded.http_4xx, http_5xx=http_5xx+excluded.http_5xx,
@@ -249,7 +248,8 @@ class StateStore:
                         latency_count=latency_count+excluded.latency_count,
                         last_access_at=MAX(COALESCE(last_access_at, ''), excluded.last_access_at)''',
                         (application_id, period, item['raw'], item['popular'], item['4xx'], item['5xx'],
-                         item['latency'], item['count'], item['last']))
+                         item['latency'], item['count'], item['last']) +
+                        ((item['local_day'],) if table == 'hourly_traffic' else ()))
             connection.execute('''INSERT INTO log_checkpoints(path, device, inode, offset, marker, marker_size, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET device=excluded.device,
                 inode=excluded.inode, offset=excluded.offset, marker=excluded.marker,
@@ -257,30 +257,73 @@ class StateStore:
                 (str(path), device, inode, offset, hashlib.sha256(marker).digest(), len(marker), now))
 
     def daily(self, application_id: str, days: int = 7) -> list[dict]:
-        start = (datetime.now(timezone.utc).date() - timedelta(days=days - 1)).isoformat()
+        start = (datetime.fromisoformat(reporting_today()).date() - timedelta(days=days - 1)).isoformat()
         with self._lock, self._connect() as connection:
-            rows = connection.execute('''SELECT day, raw_requests, popularity_requests, http_4xx, http_5xx,
-                latency_total_ms, latency_count, last_access_at FROM daily_traffic
-                WHERE application_id=? AND day>=? ORDER BY day''', (application_id, start)).fetchall()
+            rows = connection.execute('''SELECT local_day, SUM(raw_requests), SUM(popularity_requests),
+                SUM(http_4xx), SUM(http_5xx), SUM(latency_total_ms), SUM(latency_count),
+                MAX(last_access_at) FROM hourly_traffic WHERE application_id=? AND local_day>=?
+                GROUP BY local_day ORDER BY local_day''', (application_id, start)).fetchall()
         return [dict(zip(('day', 'raw_requests', 'popularity_requests', 'http_4xx', 'http_5xx',
                           'latency_total_ms', 'latency_count', 'last_access_at'), row)) for row in rows]
 
-    def daily_totals(self, days: int = 30) -> list[dict]:
-        start = (datetime.now(timezone.utc).date() - timedelta(days=days - 1)).isoformat()
+    def daily_totals(self, days: int = 30, application_ids: set[str] | None = None) -> list[dict]:
+        if application_ids is not None and not application_ids:
+            return []
+        start = (datetime.fromisoformat(reporting_today()).date() - timedelta(days=days - 1)).isoformat()
         with self._lock, self._connect() as connection:
-            rows = connection.execute('''SELECT day, SUM(popularity_requests), SUM(raw_requests),
-                SUM(http_5xx), SUM(http_4xx) FROM daily_traffic WHERE day>=? GROUP BY day ORDER BY day''',
+            if application_ids is not None:
+                rows = connection.execute('''SELECT local_day, application_id,
+                    SUM(popularity_requests), SUM(raw_requests), SUM(http_5xx), SUM(http_4xx)
+                    FROM hourly_traffic WHERE local_day>=? AND application_id<>''
+                    GROUP BY local_day, application_id ORDER BY local_day''', (start,)).fetchall()
+                grouped: dict[str, dict] = {}
+                for day, application_id, requests, raw, errors_5xx, errors_4xx in rows:
+                    if application_id not in application_ids:
+                        continue
+                    item = grouped.setdefault(day, dict(day=day, requests=0, raw_requests=0,
+                                                        errors_5xx=0, errors_4xx=0))
+                    item['requests'] += requests
+                    item['raw_requests'] += raw
+                    item['errors_5xx'] += errors_5xx
+                    item['errors_4xx'] += errors_4xx
+                return list(grouped.values())
+            rows = connection.execute('''SELECT local_day, SUM(popularity_requests), SUM(raw_requests),
+                SUM(http_5xx), SUM(http_4xx) FROM hourly_traffic
+                WHERE local_day>=? AND application_id<>'' GROUP BY local_day ORDER BY local_day''',
                 (start,)).fetchall()
         return [dict(day=row[0], requests=row[1], raw_requests=row[2], errors_5xx=row[3], errors_4xx=row[4])
                 for row in rows]
 
     def application_totals(self, days: int = 30) -> list[dict]:
-        start = (datetime.now(timezone.utc).date() - timedelta(days=days - 1)).isoformat()
+        start = (datetime.fromisoformat(reporting_today()).date() - timedelta(days=days - 1)).isoformat()
         with self._lock, self._connect() as connection:
             rows = connection.execute('''SELECT application_id, SUM(popularity_requests),
-                SUM(raw_requests), SUM(http_5xx) FROM daily_traffic WHERE day>=?
+                SUM(raw_requests), SUM(http_5xx) FROM hourly_traffic
+                WHERE local_day>=? AND application_id<>''
                 GROUP BY application_id ORDER BY SUM(popularity_requests) DESC''', (start,)).fetchall()
         return [dict(application_id=r[0], requests=r[1], raw_requests=r[2], errors_5xx=r[3]) for r in rows]
+
+    def traffic_coverage_periods(self, application_ids: set[str] | None = None) -> dict[str, dict]:
+        report_day = datetime.fromisoformat(reporting_today()).date()
+        earliest = (report_day - timedelta(days=29)).isoformat()
+        with self._lock, self._connect() as connection:
+            rows = connection.execute(
+                "SELECT local_day, application_id, MIN(hour), MAX(last_access_at) FROM hourly_traffic "
+                "WHERE local_day>=? AND application_id<>'' GROUP BY local_day, application_id",
+                (earliest,),
+            ).fetchall()
+        periods = {}
+        for label, days in (('today', 1), ('7d', 7), ('30d', 30)):
+            start = (report_day - timedelta(days=days - 1)).isoformat()
+            selected = [(first, last) for day, app_id, first, last in rows
+                        if day >= start and (application_ids is None or app_id in application_ids)]
+            periods[label] = {
+                'period_start_local': start,
+                'first_observed_hour': min((first for first, _ in selected), default=None),
+                'last_access_at': max((last for _, last in selected if last), default=None),
+                'partial': True,
+            }
+        return periods
 
     def last_access(self, application_id: str) -> datetime | None:
         with self._lock, self._connect() as connection:

@@ -27,6 +27,8 @@ Inicie a API:
 
 SQLite guarda dados fora do código em `~/.local/share/sentinel/state.sqlite3` por padrão. Defina `SENTINEL_DATA_DIR` ou `SENTINEL_STATE_DB_PATH` para outro volume. Em servidor Linux, `/var/lib/sentinel` é recomendado; crie o diretório e conceda acesso somente ao usuário do serviço. SQLite usa WAL, migrations e backup consistente diário (`state.backup.sqlite3`); configure `SENTINEL_STATE_BACKUP_PATH` e `SENTINEL_STATE_BACKUP_INTERVAL_SECONDS` se necessário. Retenção padrão: agregados diários por 365 dias e horários por 90 dias. Ajuste com `SENTINEL_STATE_RETENTION_DAYS` e `SENTINEL_STATE_HOURLY_RETENTION_DAYS`.
 
+O workflow limpa a árvore `/opt/governo-digital/sentinel-api` antes da cópia. Ele preserva arquivos `*.sqlite3*` na raiz e interrompe a publicação antes da limpeza se os caminhos configurados para banco ou backup estiverem em outro local dessa árvore. Prefira guardar banco, WAL/SHM e backup fora da árvore publicada; confira os caminhos efetivos do processo no servidor antes de publicar.
+
 O banco persiste agregados de host, MySQL, tráfego por aplicação e transições/incidentes de disponibilidade. Não persiste linhas HTTP, URLs, IPs de visitantes, SQL, digests ou acessos recentes. A janela detalhada de HTTP e o ranking SQL vivem somente em memória. Checkpoints guardam caminho técnico, inode e offset para retomar logs sem duplicar contadores.
 
 Compile a interface:
@@ -48,6 +50,8 @@ access_log /var/log/nginx/sentinel-access.log sentinel_json;
 ```
 
 Valide e recarregue Nginx. Conceda ao usuário Sentinel somente leitura no arquivo e travessia dos diretórios. Se o caminho não for descoberto, defina `SENTINEL_NGINX_ACCESS_LOG` em `.env`. A coleta não guarda linhas HTTP completas.
+
+Após cada logrotate, confira manualmente se o novo `sentinel-access.log` ainda pode ser lido pelo usuário do serviço e se o arquivo rotacionado permaneceu acessível tempo suficiente para a leitura incremental. Use os diagnósticos autenticados para verificar estado da fonte, eventos aceitos/rejeitados e cobertura; não exponha linhas brutas nem altere permissões sem uma janela operacional autorizada.
 
 **MySQL/MariaDB (opcional):** configure `SENTINEL_MYSQL_ENABLED`, host, usuário e senha em `.env`. Crie usuário de leitura com privilégios mínimos. Para ranking SQL, conceda `SELECT` apenas na tabela do Performance Schema indicada em [docs/mysql-monitoring.md](docs/mysql-monitoring.md). Sem acesso ao banco, os outros monitores continuam ativos.
 
@@ -73,6 +77,16 @@ Execute testes e validações antes de publicar:
 ```
 
 Após primeiro login, Sentinel abre Visão Gerencial. Use Visão Técnica para diagnóstico e investigação. Histórico gerencial do host local vem dos agregados SQLite. Agentes remotos enviam snapshot atual; histórico remoto ainda não é persistido pela Central.
+
+Verificações manuais após deploy ou logrotate, executadas no servidor por operador autorizado. Defina `SENTINEL_USER` e `SENTINEL_STATE_DB_PATH` com os valores efetivos do serviço antes de executar:
+
+```sh
+sudo -u "$SENTINEL_USER" test -r /var/log/nginx/sentinel-access.log
+namei -l /var/log/nginx/sentinel-access.log
+sqlite3 -readonly "$SENTINEL_STATE_DB_PATH" 'PRAGMA integrity_check;'
+```
+
+Confirme também no endpoint autenticado de diagnósticos que a fonte Nginx está legível, que os checkpoints avançam e que os indicadores não retrocedem após rotação ou deploy. Verifique a configuração de logrotate para manter a leitura do arquivo novo e do rotacionado. Esses comandos não reiniciam serviços nem alteram permissões.
 
 ## Documentação técnica
 

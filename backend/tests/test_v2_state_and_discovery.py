@@ -28,7 +28,7 @@ from app.modules.requests.repositories.nginx_access_log_repository import (
     MultiNginxAccessLogRepository, NginxAccessLogRepository,
 )
 from app.modules.requests.services.application_matcher import ApplicationMatcher
-from tests.test_requests_monitoring import log_line, matcher
+from tests.test_requests_monitoring import event, log_line, matcher
 
 
 class DurableNginxTests(unittest.TestCase):
@@ -163,6 +163,48 @@ class DurableNginxTests(unittest.TestCase):
         self.assertEqual(hourly, 1)
         self.assertEqual(reopened.metric_history('host', 'cpu_percent')[-1]['average'], 42)
 
+    def test_local_day_rollover_uses_sao_paulo_and_survives_restart(self):
+        before = event(timestamp=datetime(2026, 10, 23, 2, 59, tzinfo=timezone.utc))
+        after = event(timestamp=datetime(2026, 10, 23, 3, 1, tzinfo=timezone.utc))
+        self.store.ingest_log(self.log, 1, 1, 2, b'xx', [before, after])
+        with patch('app.core.state_store.reporting_today', return_value='2026-10-23'):
+            rows = StateStore(self.store.path).daily('example-app', 2)
+            totals = StateStore(self.store.path).daily_totals(2)
+            coverage = StateStore(self.store.path).traffic_coverage_periods({'example-app'})
+        self.assertEqual([row['day'] for row in rows], ['2026-10-22', '2026-10-23'])
+        self.assertEqual([row['raw_requests'] for row in rows], [1, 1])
+        self.assertEqual(sum(row['raw_requests'] for row in totals), 2)
+        self.assertEqual(coverage['today']['first_observed_hour'], '2026-10-23T03:00:00+00:00')
+        self.assertEqual(coverage['7d']['first_observed_hour'], '2026-10-23T02:00:00+00:00')
+        self.assertTrue(coverage['30d']['partial'])
+
+    def test_hourly_migration_backfills_local_day_without_changing_counts(self):
+        legacy = Path(self.directory) / 'hourly-v3.sqlite3'
+        with closing(sqlite3.connect(legacy)) as connection, connection:
+            connection.execute('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)')
+            for version, statements in enumerate(StateStore.MIGRATIONS[:3], start=1):
+                for statement in statements:
+                    connection.execute(statement)
+                connection.execute('INSERT INTO schema_migrations VALUES (?, ?)', (version, '2026-10-23'))
+            connection.execute('''INSERT INTO hourly_traffic(application_id, hour, raw_requests,
+                popularity_requests, last_access_at) VALUES (?, ?, ?, ?, ?)''',
+                ('example-app', '2026-10-23T02:00:00+00:00', 4, 3,
+                 '2026-10-23T02:30:00+00:00'))
+        StateStore(legacy)
+        with closing(sqlite3.connect(legacy)) as connection:
+            row = connection.execute('SELECT local_day, raw_requests, popularity_requests FROM hourly_traffic').fetchone()
+        self.assertEqual(row, ('2026-10-22', 4, 3))
+
+    def test_uncorrelated_events_do_not_inflate_application_aggregates(self):
+        events = [event(), event(application_id=None, application_name='Sem aplicação'),
+                  event(application_id='removed-app')]
+        self.store.ingest_log(self.log, 1, 1, 2, b'xx', events)
+        self.assertEqual(self.store.daily_totals(1)[0]['raw_requests'], 2)
+        self.assertEqual(self.store.daily_totals(1, {'example-app'})[0]['raw_requests'], 1)
+        self.assertEqual({row['application_id'] for row in self.store.application_totals(1)},
+                         {'example-app', 'removed-app'})
+        self.assertIsNone(self.store.last_access(''))
+
     def test_unknown_breaks_incident_continuity_and_online_closes_confirmed_outage(self):
         app = 'availability-test'
         self.store.record_availability(app, 'online')
@@ -203,6 +245,8 @@ class DurableNginxTests(unittest.TestCase):
         backup = self.store.backup_to(Path(self.directory) / 'backup.sqlite3')
         reopened = StateStore(backup)
         self.assertEqual(reopened.daily('example-app')[-1]['raw_requests'], 1)
+        with closing(sqlite3.connect(self.store.path)) as connection:
+            self.assertEqual(connection.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
 
     def test_legacy_remote_payload_migration_purges_sensitive_fields(self):
         legacy = Path(self.directory) / 'legacy.sqlite3'

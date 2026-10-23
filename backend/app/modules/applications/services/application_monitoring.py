@@ -2,6 +2,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from app.core.state_store import StateStore
+from app.core.reporting_time import today as reporting_today
 from app.modules.applications.entities.application import ApplicationDefinition
 from app.modules.applications.queries.application_schema import (
     ApplicationDetail,
@@ -225,8 +226,10 @@ class ApplicationMonitoringService:
         last_access = statistics['last_access_at']
         if self.state_store and (stored_last := self.state_store.last_access(application.id)):
             last_access = max(last_access, stored_last) if last_access else stored_last
-        today = datetime.now(timezone.utc).date().isoformat()
-        week_start = (datetime.now(timezone.utc).date() - timedelta(days=6)).isoformat()
+        now_utc = datetime.now(timezone.utc)
+        last_24h_start = now_utc - timedelta(hours=24)
+        today = reporting_today()
+        week_start = (datetime.fromisoformat(today).date() - timedelta(days=6)).isoformat()
         weekly = [row for row in daily if row['day'] >= week_start]
         today_aggregate = next((row for row in daily if row['day'] == today), None)
         today_requests = today_aggregate['raw_requests'] if today_aggregate else (0 if requests.telemetry_active else None)
@@ -308,12 +311,20 @@ class ApplicationMonitoringService:
             ram=sum(memory_values) if memory_values else None,
             requests_today=today_requests if self.state_store else statistics['requests_today'],
             requests_last_hour=statistics['requests_last_hour'],
-            requests_last_7_days=sum(row['raw_requests'] for row in weekly) if weekly else None,
-            requests_7d=sum(row['raw_requests'] for row in weekly) if weekly else None,
-            requests_30d=sum(row['raw_requests'] for row in daily) if daily else None,
-            requests_last_24_hours=(sum(event.timestamp >= datetime.now(timezone.utc) - timedelta(hours=24)
-                                        for event in events) if requests.telemetry_active and not requests.truncated else None),
-            popularity_requests_last_7_days=sum(row['popularity_requests'] for row in weekly) if weekly else None,
+            requests_last_7_days=(sum(row['raw_requests'] for row in weekly)
+                                  if weekly or requests.telemetry_active else None),
+            requests_7d=(sum(row['raw_requests'] for row in weekly)
+                         if weekly or requests.telemetry_active else None),
+            requests_30d=(sum(row['raw_requests'] for row in daily)
+                          if daily or requests.telemetry_active else None),
+            requests_last_24_hours=(sum(last_24h_start <= event.timestamp <= now_utc
+                                        for event in events)
+                                    if requests.telemetry_active and not requests.truncated
+                                    and requests.coverage_start is not None
+                                    and requests.coverage_start <= last_24h_start
+                                    else None),
+            popularity_requests_last_7_days=(sum(row['popularity_requests'] for row in weekly)
+                                              if weekly or requests.telemetry_active else None),
             daily_requests=[{
                 'day': row['day'], 'raw_requests': row['raw_requests'],
                 'popularity_requests': row['popularity_requests'],
@@ -502,6 +513,7 @@ class ApplicationMonitoringService:
             'not_configured': 'not_configured',
             'missing': 'unavailable',
             'inaccessible': 'unavailable',
+            'invalid_format': 'unavailable',
         }[requests.state]
 
     @staticmethod
