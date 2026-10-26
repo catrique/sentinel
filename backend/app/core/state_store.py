@@ -377,6 +377,44 @@ class StateStore:
             connection.execute('INSERT OR IGNORE INTO telemetry_observation(source_set, bucket) VALUES (?, ?)',
                                (source_set, bucket))
 
+    def daily_telemetry_coverage(self, days: int = 30, source_set: str = 'default',
+                                 now: datetime | None = None) -> dict[str, dict]:
+        """Return observed bucket coverage by São Paulo calendar day without inferring zero traffic."""
+        if days < 1 or days > 30:
+            raise ValueError('Unsupported daily coverage window')
+        now = now or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            raise ValueError('Coverage timestamp must include a timezone')
+        now = now.astimezone(REPORT_TIME_ZONE)
+        today = now.date()
+        first_day = today - timedelta(days=days - 1)
+        first_local = datetime.combine(first_day, datetime.min.time(), REPORT_TIME_ZONE)
+        current_utc = now.astimezone(timezone.utc).replace(minute=now.minute // 5 * 5, second=0, microsecond=0)
+        first_utc = first_local.astimezone(timezone.utc)
+        with self._lock, self._connect() as connection:
+            buckets = connection.execute(
+                'SELECT bucket FROM telemetry_observation WHERE source_set=? AND bucket>=? AND bucket<=?',
+                (source_set, first_utc.isoformat(), current_utc.isoformat()),
+            ).fetchall()
+        counts: dict[str, int] = {}
+        for (bucket,) in buckets:
+            day = datetime.fromisoformat(bucket).astimezone(REPORT_TIME_ZONE).date().isoformat()
+            counts[day] = counts.get(day, 0) + 1
+        result = {}
+        for offset in range(days):
+            day = first_day + timedelta(days=offset)
+            local_start = datetime.combine(day, datetime.min.time(), REPORT_TIME_ZONE).astimezone(timezone.utc)
+            local_end = datetime.combine(day + timedelta(days=1), datetime.min.time(), REPORT_TIME_ZONE).astimezone(timezone.utc)
+            end = min(local_end - timedelta(minutes=5), current_utc)
+            expected = max(0, int((end - local_start).total_seconds() // 300) + 1)
+            observed = counts.get(day.isoformat(), 0)
+            ratio = observed / expected if expected else 0
+            result[day.isoformat()] = {
+                'state': 'none' if observed == 0 else 'complete' if ratio >= 0.95 else 'partial',
+                'coverage_ratio': min(1.0, ratio),
+            }
+        return result
+
     def telemetry_observation_coverage(self, days: int | None, now: datetime | None = None,
                                        source_set: str = 'default') -> dict:
         if days not in (None, 1, 7, 30):

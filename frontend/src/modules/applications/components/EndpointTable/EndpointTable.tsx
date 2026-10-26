@@ -9,6 +9,7 @@ const columns: TableColumn<Endpoint>[] = [
   {
     key: 'method',
     label: 'Método',
+    sortValue: (row) => row.method,
     render: (row) => (
       <StatusBadge tone={row.method === 'GET' ? 'info' : 'success'} dot={false}>
         {row.method}
@@ -18,44 +19,51 @@ const columns: TableColumn<Endpoint>[] = [
   {
     key: 'path',
     label: 'Endpoint',
+    sortValue: (row) => row.endpoint,
     render: (row) => <code className={styles.path}>{row.endpoint}</code>,
   },
   {
     key: 'requests',
     label: 'Requests',
     numeric: true,
+    sortValue: (row) => row.requests, sortType: 'number',
     render: (row) => formatNumber(row.requests),
   },
   {
     key: 'average',
     label: 'Média',
     numeric: true,
+    sortValue: (row) => row.average_ms, sortType: 'number',
     render: (row) => formatMs(row.average_ms),
   },
   {
     key: 'p90',
     label: 'P90',
     numeric: true,
+    sortValue: (row) => row.p90_ms, sortType: 'number',
     render: (row) => formatMs(row.p90_ms),
   },
   {
     key: 'p95',
     label: 'P95',
     numeric: true,
+    sortValue: (row) => row.p95_ms, sortType: 'number',
     render: (row) => formatMs(row.p95_ms),
   },
   {
     key: 'p99',
     label: 'P99',
     numeric: true,
+    sortValue: (row) => row.p99_ms, sortType: 'number',
     render: (row) => formatMs(row.p99_ms),
   },
-  { key: '4xx', label: '4xx', numeric: true, render: (row) => row['4xx'] },
-  { key: '5xx', label: '5xx', numeric: true, render: (row) => row['5xx'] },
+  { key: '4xx', label: '4xx', numeric: true, sortValue: (row) => row['4xx'], sortType: 'number', render: (row) => row['4xx'] },
+  { key: '5xx', label: '5xx', numeric: true, sortValue: (row) => row['5xx'], sortType: 'number', render: (row) => row['5xx'] },
   {
     key: 'error-rate',
     label: 'Erro %',
     numeric: true,
+    sortValue: (row) => row.error_rate_percent, sortType: 'number',
     render: (row) => `${formatNumber(row.error_rate_percent)}%`,
   },
 ];
@@ -69,6 +77,7 @@ export function EndpointTable({
   return (
     <DataTable
       columns={columns}
+      sortable
       rows={endpoints}
       rowKey={(row) => `${row.method}:${row.endpoint}`}
       caption={caption}

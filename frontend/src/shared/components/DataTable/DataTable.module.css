@@ -25,6 +25,10 @@
   background: var(--surface-elevated);
   padding: 12px 16px;
 }
+.sortButton { display:inline-flex; align-items:center; gap:5px; padding:0; border:0; background:transparent; color:inherit; font:inherit; text-align:inherit; cursor:pointer; }
+.table th.numeric .sortButton { display:flex; justify-content:flex-end; width:100%; }
+.sortButton svg { flex:none; color:var(--text-muted); }
+.sortButton:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:2px; }
 .table td {
   padding: 16px;
   border-top: 1px solid var(--border);

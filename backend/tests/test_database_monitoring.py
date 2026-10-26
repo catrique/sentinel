@@ -84,7 +84,9 @@ class MysqlV2Tests(unittest.TestCase):
         self.assertTrue(client._normalize_digest(row | {'query_text': 'COMMIT'})['transactional'])
 
     def test_digest_identifies_tables_with_aliases_joins_and_dml(self):
-        self.assertEqual(MysqlClient._statement_type('WITH active AS (SELECT id FROM users) SELECT * FROM active'), 'SELECT')
+        cte_query = 'WITH active AS (SELECT id FROM users) SELECT * FROM active'
+        self.assertEqual(MysqlClient._statement_type(cte_query), 'SELECT')
+        self.assertEqual(MysqlClient._query_tables(cte_query), ['users'])
         self.assertEqual(MysqlClient._query_tables(
             'SELECT a.id FROM betha_responses AS a JOIN users u ON u.id=a.user_id'),
             ['betha_responses', 'users'])
@@ -97,6 +99,14 @@ class MysqlV2Tests(unittest.TestCase):
         self.assertEqual(MysqlClient._query_tables('COMMIT'), [])
         self.assertEqual(MysqlClient._query_tables('SELECT 1'), [])
         self.assertIsNone(MysqlClient._query_tables('[query indisponível]'))
+
+    def test_parser_failure_does_not_invalidate_query_digest(self):
+        client = MysqlClient(settings())
+        with patch('app.modules.database.services.mysql_client.sqlglot.parse_one', side_effect=RuntimeError('parser failure')):
+            digest = client._normalize_digest({'query_text': 'SELECT * FROM orders', 'executions': 1})
+        self.assertEqual(digest['statement_type'], 'SELECT')
+        self.assertIsNone(digest['tables'])
+        self.assertEqual(digest['executions'], 1)
 
     def test_digest_timestamps_have_utc_offset_for_frontend_conversion(self):
         client = MysqlClient(settings())
@@ -133,6 +143,7 @@ class MysqlV2Tests(unittest.TestCase):
         sampler.rank_once()
         self.assertEqual(sampler.get_overview().status, 'online')
         self.assertEqual(sampler.get_query_digests().status, 'unavailable')
+        self.assertIn('Performance Schema falhou', sampler.get_query_digests().message)
         self.assertEqual(client.collect.call_count, 1)
         self.assertEqual(client.collect_ranking.call_count, 1)
 
@@ -161,6 +172,25 @@ class MysqlV2Tests(unittest.TestCase):
         self.assertEqual(response.total, 1)
         self.assertEqual(response.items[0].digest, 'b')
         self.assertEqual(response.transactional_items[0].digest, 'a')
+
+    def test_empty_ranking_and_stale_snapshot_are_reported_distinctly(self):
+        client = Mock()
+        client.collect_ranking.return_value = ([], False)
+        sampler = MysqlMetricsSampler(settings(), client, MysqlMetricsCollector(), Mock())
+        sampler.rank_once()
+        empty = sampler.get_query_digests()
+        self.assertEqual(empty.status, 'available')
+        self.assertIn('nenhum digest', empty.message)
+        sampler._ranking_at = datetime.now(timezone.utc) - timedelta(seconds=sampler.ranking_interval_seconds * 3)
+        stale = sampler.get_query_digests()
+        self.assertEqual(stale.status, 'unavailable')
+        self.assertIn('desatualizado', stale.message)
+        client.collect_ranking.return_value = None
+        client.last_ranking_issue = 'query_failed'
+        sampler.rank_once()
+        failed = sampler.get_query_digests()
+        self.assertEqual(failed.status, 'unavailable')
+        self.assertIn('Snapshot válido anterior', failed.message)
 
     def test_average_top_ten_can_be_outside_total_top_500(self):
         class Cursor:
@@ -207,7 +237,9 @@ class MysqlV2Tests(unittest.TestCase):
         client = MysqlClient(settings())
         cursor = Cursor()
         client._connection = lambda: Connection(cursor)
-        result = client.collect_ranking()
+        with patch('app.modules.database.services.mysql_client.sqlglot.parse_one',
+                   side_effect=RuntimeError('unsupported normalized digest')):
+            result = client.collect_ranking()
         self.assertIsNotNone(result)
         rows, limited = result
         self.assertTrue(limited)

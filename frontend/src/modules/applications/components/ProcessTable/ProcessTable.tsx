@@ -27,7 +27,7 @@ const columns: TableColumn<ApplicationProcess>[] = [
   { key: 'cpu', label: 'CPU', numeric: true, render: (row) => formatPercent(row.cpu_percent) },
   { key: 'ram', label: 'RAM', numeric: true, render: (row) => formatBytes(row.memory_bytes) },
   { key: 'uptime', label: 'Uptime', render: (row) => formatDuration(row.uptime_seconds) },
-  { key: 'restarts', label: 'Restarts', numeric: true, render: (row) => row.restart_count },
+  { key: 'restarts', label: 'Reinícios', numeric: true, render: (row) => row.restart_count },
 ];
 
 export function ProcessTable({ processes }: { processes: readonly ApplicationProcess[] }) {

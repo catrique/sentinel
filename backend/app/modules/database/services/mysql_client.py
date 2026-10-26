@@ -1,18 +1,22 @@
 """Read only MySQL status, connections and bounded Performance Schema ranking."""
 
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Any
 
 import pymysql
 from pymysql.cursors import DictCursor
+import sqlglot
+from sqlglot import exp
 
 from app.core.config import Settings
 from app.modules.database.entities.mysql_sample import MysqlRawSample
 from app.modules.database.services.mysql_diagnostics import MysqlDiagnostics
 from app.modules.database.services.mysql_values import normalized_row, optional_integer, optional_text
-import sqlglot
-from sqlglot import exp
+
+logger = logging.getLogger(__name__)
+_SQL_PARSER_ISSUES: set[str] = set()
 
 STATUS_NAMES = (
     'Uptime', 'Threads_connected', 'Threads_running', 'Aborted_connects',
@@ -49,6 +53,7 @@ class MysqlClient:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._diagnostics = MysqlDiagnostics()
+        self.last_ranking_issue: str | None = None
 
     def _connection(self):
         settings = self._settings
@@ -173,11 +178,14 @@ class MysqlClient:
 
     def collect_ranking(self) -> tuple[list[dict], bool] | None:
         table = 'performance_schema.events_statements_summary_by_digest'
+        self.last_ranking_issue = None
         try:
             with self._connection() as connection, connection.cursor() as cursor:
                 cursor.execute(f'SELECT * FROM {table} LIMIT 0')
                 available = {str(column[0]).casefold() for column in cursor.description or ()}
                 if not {'digest_text', 'count_star', 'sum_timer_wait'}.issubset(available):
+                    self.last_ranking_issue = 'schema_unsupported'
+                    self._diagnostics.failed('ranking_schema', RuntimeError('Required Performance Schema columns missing'))
                     return None
                 columns = {
                     'schema': 'SCHEMA_NAME', 'digest': 'DIGEST', 'query_text': 'DIGEST_TEXT',
@@ -204,6 +212,7 @@ class MysqlClient:
                         (RANKING_LIMIT + 1,), f'ranking_{metric}',
                     )
                     if rows is None:
+                        self.last_ranking_issue = 'query_failed'
                         return None
                     limited = limited or len(rows) > RANKING_LIMIT
                     for row in rows[:RANKING_LIMIT]:
@@ -211,8 +220,10 @@ class MysqlClient:
                         selected[key] = row
                 return [self._normalize_digest(row) for row in selected.values()], limited
         except MysqlClientError:
+            self.last_ranking_issue = 'connection_failed'
             return None
         except Exception as error:
+            self.last_ranking_issue = 'normalization_failed'
             self._diagnostics.failed('ranking', error)
             return None
 
@@ -265,10 +276,13 @@ class MysqlClient:
 
     @staticmethod
     def _statement_type(query: str) -> str:
+        if query.startswith('['):
+            return 'UNKNOWN'
         fallback = query.split(None, 1)[0].upper() if query else 'UNKNOWN'
         try:
             tree = sqlglot.parse_one(query, read='mysql')
-        except (sqlglot.errors.ParseError, ValueError):
+        except Exception as error:
+            MysqlClient._log_parser_issue(error)
             return fallback
         kind = getattr(tree, 'key', '').upper()
         return fallback if not kind or kind == 'COMMAND' else kind
@@ -276,16 +290,33 @@ class MysqlClient:
     @staticmethod
     def _query_tables(query: str) -> list[str] | None:
         """Return table identifiers from the parsed SQL; None means unidentifiable."""
+        if query.startswith('['):
+            return None
         try:
             tree = sqlglot.parse_one(query, read='mysql')
-        except (sqlglot.errors.ParseError, ValueError):
+        except Exception as error:
+            MysqlClient._log_parser_issue(error)
             return None
         if tree is None:
             return None
-        names = list(dict.fromkeys(table.name for table in tree.find_all(exp.Table) if table.name))
+        cte_names = {cte.alias_or_name.casefold() for cte in tree.find_all(exp.CTE)}
+        names = list(dict.fromkeys(
+            table.name for table in tree.find_all(exp.Table)
+            if table.name and table.name.casefold() not in cte_names
+        ))
         if names:
             return names
+        if getattr(tree, 'key', '').casefold() == 'command':
+            return None
         return []
+
+    @staticmethod
+    def _log_parser_issue(error: Exception) -> None:
+        # Never include SQL text or parser messages, which can contain identifiers.
+        issue = type(error).__name__
+        if issue not in _SQL_PARSER_ISSUES:
+            _SQL_PARSER_ISSUES.add(issue)
+            logger.warning('MySQL operation=ranking_sql_parser failed: %s', issue)
 
     @staticmethod
     def _utc_timestamp(value: Any) -> Any:

@@ -66,7 +66,7 @@ export interface Application {
   p95?: number | null;
   errors_5xx?: number | null;
   restarts?: number;
-  daily_requests?: Array<{ day: string; raw_requests: number; popularity_requests: number; http_4xx: number; http_5xx: number; reach_estimate?: number | null; technical_excluded?: number }>;
+  daily_requests?: Array<{ day: string; raw_requests: number | null; popularity_requests: number | null; http_4xx: number | null; http_5xx: number | null; reach_estimate?: number | null; technical_excluded?: number | null; coverage_state: 'complete' | 'partial' | 'none'; coverage_ratio: number }>;
   requests_last_hour: number | null;
   unique_ips_today: number | null;
   average_ms: number | null;
@@ -132,7 +132,6 @@ export interface ApplicationRecentAccess {
 export interface ApplicationDetail extends Application {
   utilization_periods?: Record<string, { requests: number; raw_requests: number; technical_excluded: number; active_days: number; reach_estimate: number | null; reach_source: string; coverage: { coverage_ratio: number; observed_minutes: number; window_minutes: number; first_observed_at: string | null; sufficient: boolean }; source_state: string }>;
   sections?: Record<string, ApplicationSection>;
-  availability_events?: Array<{ status: string; observed_at: string }>;
   process_manager: string | null;
   processes: ApplicationProcess[];
   uptime_seconds: number | null;

@@ -5,7 +5,7 @@ import secrets
 import sqlite3
 import unittest
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -39,6 +39,22 @@ class DurableNginxTests(unittest.TestCase):
 
     def repository(self):
         return NginxAccessLogRepository(True, self.log, 100, matcher(), state_store=self.store)
+
+    def test_daily_telemetry_coverage_distinguishes_partial_and_unobserved_days(self):
+        now = datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc)
+        prior_day_start = datetime(2026, 10, 25, 3, 0, tzinfo=timezone.utc)
+        with self.store._connect() as connection:
+            connection.executemany(
+                'INSERT INTO telemetry_observation(source_set, bucket) VALUES (?, ?)',
+                [('nginx-test', (prior_day_start + timedelta(minutes=5 * index)).isoformat())
+                 for index in range(288)],
+            )
+        self.store.record_telemetry_observation(now, 'nginx-test')
+        coverage = self.store.daily_telemetry_coverage(3, source_set='nginx-test', now=now)
+        self.assertEqual(coverage['2026-10-26']['state'], 'partial')
+        self.assertLess(coverage['2026-10-26']['coverage_ratio'], 0.95)
+        self.assertEqual(coverage['2026-10-25']['state'], 'complete')
+        self.assertEqual(coverage['2026-10-24']['state'], 'none')
 
     def write(self, path='/example-app/items/1', ip='8.8.8.8'):
         with self.log.open('a', encoding='utf-8') as stream:

@@ -132,13 +132,9 @@ class ApplicationMonitoringService:
         ]
         summary_payload = summary.model_dump()
         if self.state_store:
-            summary_payload['daily_requests'] = [{
-                'day': row['day'], 'raw_requests': row['raw_requests'],
-                'popularity_requests': row['popularity_requests'],
-                'http_4xx': row['http_4xx'], 'http_5xx': row['http_5xx'],
-                'reach_estimate': row['reach_estimate'],
-                'technical_excluded': row['technical_excluded'],
-            } for row in self.state_store.daily_usage(application.id, 30)]
+            summary_payload['daily_requests'] = self._daily_usage_chart(
+                requests, self.state_store.daily_usage(application.id, 30), self.state_store,
+            )
         utilization_periods = {}
         if self.state_store:
             for days in (1, 7, 30):
@@ -214,12 +210,8 @@ class ApplicationMonitoringService:
                 for item in slowest_endpoints
             ],
             top_errors=[ApplicationError(**self._error_dict(item)) for item in errors],
-            availability_events=(
-                self.state_store.availability(application.id) if self.state_store else []
-            ),
             sections=self._detail_sections(
                 summary, processes, manager, events, endpoints, errors, recent_accesses,
-                self.state_store.availability(application.id) if self.state_store else None,
             ),
         )
 
@@ -352,13 +344,9 @@ class ApplicationMonitoringService:
                                     else None),
             popularity_requests_last_7_days=(sum(row['popularity_requests'] for row in weekly)
                                               if weekly or requests.telemetry_active else None),
-            daily_requests=[{
-                'day': row['day'], 'raw_requests': row['raw_requests'],
-                'popularity_requests': row['popularity_requests'],
-                'http_4xx': row['http_4xx'], 'http_5xx': row['http_5xx'],
-                'reach_estimate': row.get('reach_estimate'),
-                'technical_excluded': row.get('technical_excluded'),
-            } for row in weekly],
+            daily_requests=(self._daily_usage_chart(
+                requests, self.state_store.daily_usage(application.id, 30), self.state_store,
+            ) if self.state_store else []),
             unique_ips_today=statistics['unique_ips_today'],
             average_ms=today_average_ms if self.state_store else latency['average_ms'],
             p90_ms=latency['p90_ms'],
@@ -488,7 +476,31 @@ class ApplicationMonitoringService:
         return reasons
 
     @staticmethod
-    def _detail_sections(summary, processes, manager, events, endpoints, errors, recent, availability):
+    def _daily_usage_chart(requests, daily_rows, state_store, days: int = 30):
+        coverage = state_store.daily_telemetry_coverage(days, source_set=source_set_id(requests))
+        by_day = {row['day']: row for row in daily_rows}
+        result = []
+        for day, daily_coverage in coverage.items():
+            row = by_day.get(day)
+            state = daily_coverage['state']
+            if row and state == 'none':
+                state = 'partial'
+            present = state != 'none'
+            result.append({
+                'day': day,
+                'raw_requests': row['raw_requests'] if row and present else 0 if present else None,
+                'popularity_requests': row['popularity_requests'] if row and present else 0 if present else None,
+                'http_4xx': row['http_4xx'] if row and present else 0 if present else None,
+                'http_5xx': row['http_5xx'] if row and present else 0 if present else None,
+                'reach_estimate': row.get('reach_estimate') if row else None,
+                'technical_excluded': row.get('technical_excluded') if row and present else 0 if present else None,
+                'coverage_state': state,
+                'coverage_ratio': daily_coverage['coverage_ratio'],
+            })
+        return result
+
+    @staticmethod
+    def _detail_sections(summary, processes, manager, events, endpoints, errors, recent):
         http_ok = summary.http_telemetry_status == 'active'
         telemetry_reason = summary.reasons[-1] if summary.reasons else None
         runtime_ok = summary.monitoring_coverage.runtime
@@ -507,9 +519,6 @@ class ApplicationMonitoringService:
                         'p95_ms': summary.p95_ms, 'p99_ms': summary.p99_ms}
         return ApplicationDetailsSections(
             summary=section(True, data=summary.model_dump(mode='json')),
-            availability=section(availability is not None, data=availability,
-                                 empty_code='availability_store_unavailable',
-                                 empty_message='Histórico de disponibilidade não está persistido.'),
             runtime=section(runtime_ok, runtime_reason, {'manager': manager, 'processes': [ApplicationMonitoringService._process_dict(p) for p in processes]}, 'no_runtime_detected', 'Nenhum runtime foi associado.'),
             http_telemetry=section(http_ok, telemetry_reason, {'status': summary.http_telemetry_status, 'requests_today': summary.requests_today, 'requests_7d': summary.requests_7d, 'last_access_at': summary.last_access_at, 'events_loaded': summary.request_events_loaded}, 'nginx_log_unavailable', 'Telemetria HTTP indisponível.'),
             latency=section(http_ok and bool(events), telemetry_reason if not http_ok else None, latency_data, 'no_http_events', 'Ainda não há eventos para calcular latência.'),

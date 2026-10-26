@@ -47,6 +47,7 @@ class MysqlMetricsSampler:
         self._ranking_state = 'disabled' if not self.enabled else 'unavailable'
         self._ranking_at: datetime | None = None
         self._ranking_limited = False
+        self._ranking_issue: str | None = None
         self._overview = DatabaseOverviewResponse(
             status='unavailable' if self.enabled else 'disabled',
             message='Aguardando primeira amostra.' if self.enabled else 'Monitoramento MySQL desabilitado.',
@@ -141,11 +142,13 @@ class MysqlMetricsSampler:
         with self._lock:
             if result is None:
                 self._ranking_state = 'unavailable'
+                self._ranking_issue = getattr(self.client, 'last_ranking_issue', None) or 'query_failed'
                 self._overview.capabilities.statement_digest = False
             else:
                 self._ranking, self._ranking_limited = result
                 self._ranking_at = datetime.now(timezone.utc)
                 self._ranking_state = 'available'
+                self._ranking_issue = None
                 self._overview.capabilities.statement_digest = True
 
     def get_overview(self) -> DatabaseOverviewResponse:
@@ -209,6 +212,11 @@ class MysqlMetricsSampler:
             status = self._ranking_state
             sampled_at = self._ranking_at
             limited = self._ranking_limited
+            issue = self._ranking_issue
+            snapshot_has_items = bool(ranking)
+        if (status == 'available' and sampled_at is not None
+                and (datetime.now(timezone.utc) - sampled_at).total_seconds() > self.ranking_interval_seconds * 2):
+            status, issue = 'unavailable', 'stale_snapshot'
         page, size = parameters.get('page', 1), parameters.get('page_size', 25)
         search = (parameters.get('search') or '').casefold()
         schema = parameters.get('schema')
@@ -240,14 +248,31 @@ class MysqlMetricsSampler:
         total = len(normal)
         return DatabaseQueryDigestsResponse(
             status=status,
-            message=('Ranking acumulado do Performance Schema.' if status == 'available'
-                     else 'Ranking indisponível; última coleta válida pode estar desatualizada.'),
+            message=self._ranking_message(status, sampled_at, issue, snapshot_has_items),
             sampled_at=sampled_at, items=normal[(page - 1) * size:page * size],
             transactional_items=transactional[:size], coverage_limited=limited,
             page=page, page_size=size, total=total,
             total_pages=math.ceil(total / size) if total else 0,
         )
 
+    @staticmethod
+    def _ranking_message(status: str, sampled_at: datetime | None, issue: str | None, has_items: bool) -> str:
+        if status == 'available':
+            return ('Coleta válida concluída; nenhum digest encontrado no Performance Schema.'
+                    if not has_items else 'Ranking acumulado do Performance Schema.')
+        if status == 'disabled':
+            return 'Monitoramento MySQL desabilitado.'
+        if issue == 'stale_snapshot' and sampled_at:
+            return f'Snapshot do ranking desatualizado; última coleta válida em {sampled_at.isoformat()}.'
+        issue_message = {
+            'schema_unsupported': 'O Performance Schema não contém as colunas necessárias para o ranking.',
+            'query_failed': 'A consulta ao Performance Schema falhou; verifique permissões e diagnóstico do backend.',
+            'connection_failed': 'O backend não conseguiu conectar ao MySQL durante a coleta do ranking.',
+            'normalization_failed': 'A resposta do Performance Schema não pôde ser normalizada.',
+        }.get(issue or '', 'Aguardando a primeira coleta do ranking SQL.')
+        if sampled_at:
+            return f'Última coleta falhou: {issue_message} Snapshot válido anterior: {sampled_at.isoformat()}.'
+        return issue_message
     def get_query_digest_detail(self, digest: str) -> DatabaseQueryDigestDetailResponse:
         with self._lock:
             item = next((item for item in self._ranking if item['digest'] == digest), None)

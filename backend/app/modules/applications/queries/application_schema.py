@@ -37,7 +37,6 @@ class ApplicationSection(BaseModel):
 
 class ApplicationDetailsSections(BaseModel):
     summary: ApplicationSection
-    availability: ApplicationSection
     runtime: ApplicationSection
     http_telemetry: ApplicationSection
     latency: ApplicationSection
@@ -214,5 +213,4 @@ class ApplicationDetail(ApplicationSummary):
     endpoints: list[ApplicationEndpoint]
     slowest_endpoints: list[ApplicationEndpoint]
     top_errors: list[ApplicationError]
-    availability_events: list[dict] = Field(default_factory=list)
     sections: ApplicationDetailsSections
