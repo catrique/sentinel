@@ -5,6 +5,7 @@ export interface DatabaseQueryDigestItem {
   digest: string | null;
   query: string;
   statement_type: string;
+  tables: string[] | null;
   transactional: boolean;
   origin: 'sentinel' | 'unidentified';
   source_application: string | null;

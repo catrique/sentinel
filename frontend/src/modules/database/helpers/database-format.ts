@@ -3,13 +3,11 @@ import { formatDateTime } from '../../../shared/formatters/format-date-time.ts';
 
 export function formatSqlDuration(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '—';
-  const seconds = Math.abs(value) >= 1_000;
-  const amount = seconds ? value / 1_000 : value;
-  return `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: seconds ? 6 : 3 }).format(amount)} ${seconds ? 's' : 'ms'}`;
+  return `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 6 }).format(value / 1_000)} s`;
 }
 
 export function formatSqlDateTime(value: string): string {
-  return formatDateTime(value);
+  return formatDateTime(value, { timeZone: 'America/Sao_Paulo' });
 }
 
 export function formatSqlTime(value: string): string {

@@ -11,6 +11,8 @@ from app.core.config import Settings
 from app.modules.database.entities.mysql_sample import MysqlRawSample
 from app.modules.database.services.mysql_diagnostics import MysqlDiagnostics
 from app.modules.database.services.mysql_values import normalized_row, optional_integer, optional_text
+import sqlglot
+from sqlglot import exp
 
 STATUS_NAMES = (
     'Uptime', 'Threads_connected', 'Threads_running', 'Aborted_connects',
@@ -221,7 +223,8 @@ class MysqlClient:
         if average is None and total is not None and executions:
             average = total // executions
         query = self.sanitize_digest_text(row.get('query_text')) or '[query indisponível]'
-        statement_type = (query.split(None, 1)[0].upper() if query else 'UNKNOWN')
+        statement_type = self._statement_type(query)
+        table_names = self._query_tables(query)
         transactional = statement_type in {'COMMIT', 'ROLLBACK', 'BEGIN', 'START', 'SAVEPOINT', 'SET'}
         internal_signature = bool(re.match(
             r'^(?:SHOW\s+GLOBAL\s+(?:STATUS|VARIABLES)|SHOW\s+FULL\s+PROCESSLIST|'
@@ -234,6 +237,7 @@ class MysqlClient:
             'digest': optional_text(row.get('digest')),
             'query': query,
             'statement_type': statement_type,
+            'tables': table_names,
             'transactional': transactional,
             'origin': 'sentinel' if internal_signature else 'unidentified',
             'source_application': None,
@@ -258,6 +262,30 @@ class MysqlClient:
             'last_seen': self._utc_timestamp(row.get('last_seen')),
             'last_execution_at': self._utc_timestamp(row.get('last_seen')),
         }
+
+    @staticmethod
+    def _statement_type(query: str) -> str:
+        fallback = query.split(None, 1)[0].upper() if query else 'UNKNOWN'
+        try:
+            tree = sqlglot.parse_one(query, read='mysql')
+        except (sqlglot.errors.ParseError, ValueError):
+            return fallback
+        kind = getattr(tree, 'key', '').upper()
+        return fallback if not kind or kind == 'COMMAND' else kind
+
+    @staticmethod
+    def _query_tables(query: str) -> list[str] | None:
+        """Return table identifiers from the parsed SQL; None means unidentifiable."""
+        try:
+            tree = sqlglot.parse_one(query, read='mysql')
+        except (sqlglot.errors.ParseError, ValueError):
+            return None
+        if tree is None:
+            return None
+        names = list(dict.fromkeys(table.name for table in tree.find_all(exp.Table) if table.name))
+        if names:
+            return names
+        return []
 
     @staticmethod
     def _utc_timestamp(value: Any) -> Any:

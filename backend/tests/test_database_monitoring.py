@@ -83,6 +83,21 @@ class MysqlV2Tests(unittest.TestCase):
         self.assertFalse(normal['transactional'])
         self.assertTrue(client._normalize_digest(row | {'query_text': 'COMMIT'})['transactional'])
 
+    def test_digest_identifies_tables_with_aliases_joins_and_dml(self):
+        self.assertEqual(MysqlClient._statement_type('WITH active AS (SELECT id FROM users) SELECT * FROM active'), 'SELECT')
+        self.assertEqual(MysqlClient._query_tables(
+            'SELECT a.id FROM betha_responses AS a JOIN users u ON u.id=a.user_id'),
+            ['betha_responses', 'users'])
+        self.assertEqual(MysqlClient._query_tables('UPDATE betha_responses SET status = ?'),
+                         ['betha_responses'])
+        self.assertEqual(MysqlClient._query_tables('INSERT INTO betha_responses VALUES (?)'),
+                         ['betha_responses'])
+
+    def test_digest_tables_distinguish_tableless_and_unidentified(self):
+        self.assertEqual(MysqlClient._query_tables('COMMIT'), [])
+        self.assertEqual(MysqlClient._query_tables('SELECT 1'), [])
+        self.assertIsNone(MysqlClient._query_tables('[query indisponível]'))
+
     def test_digest_timestamps_have_utc_offset_for_frontend_conversion(self):
         client = MysqlClient(settings())
         with patch('app.modules.database.services.mysql_client.pymysql.connect') as connect:

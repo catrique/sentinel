@@ -121,6 +121,7 @@ class DatabaseQueryDigest(BaseModel):
     digest: str | None = None
     query: str
     statement_type: str
+    tables: list[str] | None = None
     transactional: bool = False
     origin: Literal['sentinel', 'unidentified'] = 'unidentified'
     source_application: str | None = None
