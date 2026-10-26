@@ -376,7 +376,7 @@ class ApplicationsEndpointsTests(unittest.TestCase):
         self.assertIn('recent_accesses', detail.json())
         self.assertIn('slowest_endpoints', detail.json())
         self.assertEqual(set(detail.json()['sections']), {
-            'summary', 'availability', 'runtime', 'http_telemetry', 'latency',
+            'summary', 'runtime', 'http_telemetry', 'latency',
             'endpoints', 'errors', 'recent_accesses',
         })
         self.assertIn('4xx', detail.json())

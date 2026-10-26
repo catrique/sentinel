@@ -20,6 +20,14 @@ import styles from './ApplicationDetailsPage.module.css';
 const sectionFor = (app: ApplicationDetail, name: string, fallback: boolean): ApplicationSection =>
   app.sections?.[name] ?? { available: fallback, reason_code: null, reason_message: null, data: null };
 
+function sectionRows<T>(section: ApplicationSection, key?: string): T[] {
+  const data = section.data;
+  const rows = key && data && typeof data === 'object' && !Array.isArray(data)
+    ? (data as Record<string, unknown>)[key]
+    : data;
+  return Array.isArray(rows) ? rows as T[] : [];
+}
+
 function statusFor(app: ApplicationDetail) {
   const state = app.overall_status ?? app.status;
   if (state === 'offline' || app.processes.some((process) => process.status === 'offline')) return { label: 'Offline', tone: 'danger' as const };
@@ -38,6 +46,11 @@ export function ApplicationDetailsPage() {
   const runtimeSection = sectionFor(app, 'runtime', !!app.processes.length);
   const latencySection = sectionFor(app, 'latency', app.p95_ms !== null || app.average_ms !== null);
   const errorsSection = sectionFor(app, 'errors', app.top_errors.length > 0 || app.http.status === 'active');
+  const endpointsSection = sectionFor(app, 'endpoints', app.endpoints.length > 0 || app.http.status === 'active');
+  const recentSection = sectionFor(app, 'recent_accesses', app.recent_accesses.length > 0 || app.http.status === 'active');
+  const errors = app.top_errors.length ? app.top_errors : sectionRows<typeof app.top_errors[number]>(errorsSection, 'items');
+  const endpoints = app.endpoints.length ? app.endpoints : sectionRows<typeof app.endpoints[number]>(endpointsSection);
+  const recentAccesses = app.recent_accesses.length ? app.recent_accesses : sectionRows<typeof app.recent_accesses[number]>(recentSection);
   const hasHttp = app.http_telemetry_status === 'active' || app.request_telemetry_status === 'active';
   const identity = app.type === 'orphan_route' ? 'Rota nao correlacionada' : app.type === 'static_pattern' || app.type === 'technical_pattern' ? 'Padrao tecnico' : app.display_name ?? app.name;
   const status = statusFor(app);
@@ -79,7 +92,7 @@ export function ApplicationDetailsPage() {
         return <div key={days}><strong>{days === 1 ? 'Hoje' : `${days} dias`}</strong><span>{period.reach_estimate?.toLocaleString('pt-BR') ?? '—'} endereços est.</span><span>{period.requests.toLocaleString('pt-BR')} requisições · {period.active_days} dias ativos</span><small>{excluded}% tráfego técnico excluído · cobertura observada {Math.round(period.coverage.coverage_ratio * 100)}%</small></div>;
       })}</div>}
       {app.daily_requests?.length ? <DailyUsageChart points={app.daily_requests} /> : null}
-      {app.daily_requests?.length ? <div className={styles.usageTable}><table><thead><tr><th>Dia</th><th>Alcance est.</th><th>Requisições</th><th>Excluídas</th></tr></thead><tbody>{app.daily_requests.map((day) => <tr key={day.day}><td>{day.day}</td><td>{day.reach_estimate?.toLocaleString('pt-BR') ?? '—'}</td><td>{day.popularity_requests?.toLocaleString('pt-BR') ?? '—'}</td><td>{day.technical_excluded?.toLocaleString('pt-BR') ?? '—'}</td></tr>)}</tbody></table></div> : null}
+      {app.daily_requests?.some((day) => day.coverage_state !== 'none') ? <div className={styles.usageTable}><table><thead><tr><th>Dia</th><th>Alcance estimado</th><th>Requisi&#231;&#245;es</th><th>Exclu&#237;das</th></tr></thead><tbody>{app.daily_requests.filter((day) => day.coverage_state !== 'none').slice().reverse().map((day) => <tr key={day.day}><td>{day.day}</td><td>{day.reach_estimate?.toLocaleString('pt-BR') ?? '—'}</td><td>{day.popularity_requests?.toLocaleString('pt-BR') ?? '—'}</td><td>{day.technical_excluded?.toLocaleString('pt-BR') ?? '—'}</td></tr>)}</tbody></table></div> : null}
       <p className={styles.coverage}>Fonte: log Nginx, campo $remote_addr. Alcance é estimativa de endereços, não de pessoas. Proxies, NAT e múltiplos dispositivos podem distorcer a estimativa; períodos sem esboço íntegro exibem —.</p>
     </Panel>}
 
@@ -99,9 +112,9 @@ export function ApplicationDetailsPage() {
     {latencySection.available && [app.latency.average_ms, app.latency.p90_ms, app.latency.p95_ms, app.latency.p99_ms].some((value) => value !== null) && <Panel title='Latência' description='Distribuição observada nas requisições HTTP.'><MetricGrid metrics={[
       ...([['Média', app.latency.average_ms], ['P90', app.latency.p90_ms], ['P95', app.latency.p95_ms], ['P99', app.latency.p99_ms]] as const).filter((entry) => entry[1] !== null).map(([label, value]) => ({ label, value: formatMs(value), description: 'Latência observada.' })),
     ]} /></Panel>}
-    {errorsSection.available && app.top_errors.length > 0 && <Panel title='Erros HTTP' description='Erros observados na janela disponível.'><ApplicationErrorsTable errors={app.top_errors} /></Panel>}
-    {app.endpoints.length > 0 && <Panel title='Endpoints' description='Volume, latência e erros por endpoint.'><EndpointTable endpoints={app.endpoints} /></Panel>}
-    {app.recent_accesses.length > 0 && <Panel title='Acessos recentes' description='Até 20 acessos correlacionados.'><ApplicationRecentAccessTable accesses={app.recent_accesses} /></Panel>}
+    <Panel title='Erros HTTP' description='Erros observados na janela disponível.'>{errors.length ? <ApplicationErrorsTable errors={errors} /> : <p className={styles.tableEmpty}>{errorsSection.available ? 'Nenhum erro HTTP observado.' : errorsSection.reason_message ?? 'Telemetria HTTP indisponível.'}</p>}</Panel>
+    <Panel title='Endpoints' description='Volume, latência e erros por endpoint.'>{endpoints.length ? <EndpointTable endpoints={endpoints} /> : <p className={styles.tableEmpty}>{endpointsSection.available ? 'Nenhum endpoint observado.' : endpointsSection.reason_message ?? 'Telemetria HTTP indisponível.'}</p>}</Panel>
+    <Panel title='Acessos recentes' description='Até 20 acessos correlacionados.'>{recentAccesses.length ? <ApplicationRecentAccessTable accesses={recentAccesses} /> : <p className={styles.tableEmpty}>{recentSection.available ? 'Nenhum acesso recente.' : recentSection.reason_message ?? 'Telemetria HTTP indisponível.'}</p>}</Panel>
     {hasHttp && app.http.coverage.events_loaded === 0 && <p className={styles.noEvents}><CircleHelp size={15} /> Telemetria ativa, sem requisições observadas na janela disponível.</p>}
     {!hasHttp && !runtimeSection.available && <EmptyState title='Monitoramento ainda não disponível' description='A aplicação foi descoberta, mas não há runtime nem telemetria HTTP para exibir.' />}
   </PageContainer>;

@@ -106,8 +106,8 @@ export interface Endpoint {
   p90_ms: number;
   p95_ms: number;
   p99_ms: number;
-  '4xx': number;
-  '5xx': number;
+  client_errors: number;
+  server_errors: number;
   error_rate_percent: number;
 }
 

@@ -57,8 +57,8 @@ const columns: TableColumn<Endpoint>[] = [
     sortValue: (row) => row.p99_ms, sortType: 'number',
     render: (row) => formatMs(row.p99_ms),
   },
-  { key: '4xx', label: '4xx', numeric: true, sortValue: (row) => row['4xx'], sortType: 'number', render: (row) => row['4xx'] },
-  { key: '5xx', label: '5xx', numeric: true, sortValue: (row) => row['5xx'], sortType: 'number', render: (row) => row['5xx'] },
+  { key: '4xx', label: '4xx', numeric: true, sortValue: (row) => row.client_errors, sortType: 'number', render: (row) => row.client_errors },
+  { key: '5xx', label: '5xx', numeric: true, sortValue: (row) => row.server_errors, sortType: 'number', render: (row) => row.server_errors },
   {
     key: 'error-rate',
     label: 'Erro %',

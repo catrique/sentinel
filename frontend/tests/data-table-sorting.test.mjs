@@ -34,6 +34,16 @@ test('application details unify coverage and keep uncovered days distinct from z
   assert.ok(chartStyles.includes('overflow-x:auto'));
 });
 
+test('application detail keeps HTTP data panels visible and starts usage chart at latest covered day', () => {
+  const page = readFileSync(new URL('../src/modules/applications/pages/ApplicationDetailsPage/ApplicationDetailsPage.tsx', import.meta.url), 'utf8');
+  const chart = readFileSync(new URL('../src/modules/applications/components/DailyUsageChart/DailyUsageChart.tsx', import.meta.url), 'utf8');
+  for (const title of ['Erros HTTP', 'Endpoints', 'Acessos recentes']) assert.ok(page.includes(`<Panel title='${title}'`));
+  assert.ok(page.includes('sectionRows'));
+  assert.ok(page.includes("day.coverage_state !== 'none'"));
+  assert.ok(chart.includes('latestObserved'));
+  assert.ok(chart.includes('scrollLeft = Math.max(0, target)'));
+});
+
 test('HTTP technical tables expose a sort value for every column', () => {
   const tablePaths = [
     '../src/modules/applications/components/ApplicationErrorsTable/ApplicationErrorsTable.tsx',
