@@ -48,9 +48,8 @@ export function ApplicationDetailsPage() {
 
   return <PageContainer title={identity} description='Estado, descoberta e cobertura de monitoramento.'>
     <nav className={styles.breadcrumb} aria-label='Navegação estrutural'><Link to='/applications'><ArrowLeft size={14} />Voltar para aplicações</Link><span>/</span><span>{identity}</span></nav>
-    <Panel title='Cobertura e processos' description='Status, rota, runtime e processos associados.'>
+    <Panel title='Cobertura e processos' description='Status, rota, runtime e processos associados.' action={sourceNames.length > 0 ? <div className={styles.sourceBadges} aria-label='Fontes de descoberta'>{sourceNames.map((source) => <StatusBadge key={source} tone='info' dot={false}>{source.toUpperCase()}</StatusBadge>)}</div> : undefined}>
       <section className={styles.summary} aria-label='Cobertura da aplicação'>
-        <div className={styles.summaryTop}><div className={styles.sourceBadges}>{sourceNames.map((source) => <StatusBadge key={source} tone='info' dot={false}>{source.toUpperCase()}</StatusBadge>)}</div></div>
         <div className={styles.summaryGrid}>
           <div><CircleHelp size={15} /><span>Status</span><strong>{status.label}</strong></div>
           <div><Route size={15} /><span>Rota base</span><strong>{app.base_route ?? app.routes?.find((route) => !route.startsWith('~') && !route.startsWith('^')) ?? 'Não identificada'}</strong></div>
@@ -58,7 +57,11 @@ export function ApplicationDetailsPage() {
           <div><Activity size={15} /><span>Telemetria HTTP</span><strong>{httpLabel}</strong></div>
         </div>
         {(app.type === 'technical_pattern' || app.type === 'static_pattern' || app.type === 'orphan_route') && <details className={styles.raw}><summary>Ver sinal bruto da descoberta</summary><code>{app.raw_name ?? app.name}</code></details>}
-        {app.processes.length > 0 ? <><ProcessTable processes={app.processes} /><p className={styles.coverage}>Último início: {formatOptionalDate(app.last_start_at)}{app.last_publication_at ? ` · Última publicação estimada: ${formatOptionalDate(app.last_publication_at)}` : ''}</p></> : <p className={styles.noProcesses}>Nenhum processo associado.</p>}
+        {app.processes.length > 0 ? <div className={styles.processSection}>
+          <div className={styles.processHeader}><h3>Processos associados</h3><span>{app.processes.length.toLocaleString('pt-BR')} {app.processes.length === 1 ? 'processo' : 'processos'}</span></div>
+          <ProcessTable processes={app.processes} />
+          <p className={styles.coverage}>Último início: {formatOptionalDate(app.last_start_at)}{app.last_publication_at ? ` · Última publicação estimada: ${formatOptionalDate(app.last_publication_at)}` : ''}</p>
+        </div> : <p className={styles.noProcesses}>Nenhum processo associado.</p>}
       </section>
     </Panel>
     {(app.cpu_percent !== null || app.memory_bytes !== null || app.uptime_seconds !== null || app.restart_count > 0) && <MetricGrid metrics={[

@@ -75,6 +75,7 @@ export function EndpointTable({
   caption?: string;
 }) {
   return (
+    <div className={styles.tableRegion}>
     <DataTable
       columns={columns}
       sortable
@@ -82,5 +83,6 @@ export function EndpointTable({
       rowKey={(row) => `${row.method}:${row.endpoint}`}
       caption={caption}
     />
+    </div>
   );
 }

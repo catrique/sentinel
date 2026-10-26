@@ -1,3 +1,5 @@
 .path {
   color: var(--text-primary);
 }
+.tableRegion :global([role='region']) { max-height: 480px; overflow-y: auto; overscroll-behavior: contain; }
+.tableRegion :global(th) { position: sticky; top: 0; z-index: 1; }

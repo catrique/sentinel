@@ -100,7 +100,7 @@ class ApplicationMonitoringService:
             events,
             period='24h',
             application_id=application.id,
-            limit=20,
+            limit=50,
             sort='requests',
         )
         slowest_endpoints = RequestStatistics.endpoint_statistics(
